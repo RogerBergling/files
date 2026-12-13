@@ -1,10 +1,10 @@
 # Security review — public application
 
-**Date:** 2026-12-13  
+**Date:** 2026-12-13
 **Scope:** public FastAPI app, shared store/read path, templates, download
-handling, Docker/Compose exposure and HAProxy example  
-**Reviewed revision:** `ec35582` plus the hardening changes in this review
-commit  
+handling, Docker/Compose exposure and HAProxy example
+**Reviewed revision:** `ec35582` plus the hardening changes in the review
+commit; the public code path is unchanged by the later admin browsing feature
 **Method:** manual threat modelling and line-by-line review; `ruff` security
 rules; Bandit; pip-audit; Gitleaks; targeted adversarial tests; browser checks;
 Dockerfile/Compose/action linting.
@@ -153,7 +153,7 @@ toggle, folder-management or admin route. Non-GET methods return 404/405.
 ## Verification run
 
 ```text
-pytest -q                         71 passed
+pytest -q                         73 passed
 ruff check app tests              pass
 ruff check app --select S         pass
 bandit -q -r app -ll              no issues

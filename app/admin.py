@@ -20,6 +20,7 @@ from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -294,6 +295,33 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         }
         return ("", errors.get(err, ""))
 
+    def admin_redirect(
+        folder_id: str | None,
+        *,
+        ok: str = "",
+        err: str = "",
+        n: int = 0,
+    ) -> RedirectResponse:
+        """Redirect back into the active folder when it still exists."""
+        target: str | None = None
+        if folder_id:
+            try:
+                store.get_folder(folder_id)
+                target = folder_id
+            except (NotFound, StoreError):
+                target = None
+        params: dict[str, str] = {}
+        if target:
+            params["folder"] = target
+        if ok:
+            params["ok"] = ok
+        if err:
+            params["err"] = err
+        if n:
+            params["n"] = str(n)
+        location = "/" + (f"?{urlencode(params)}" if params else "")
+        return RedirectResponse(location, status_code=303)
+
     @app.get("/login", response_class=HTMLResponse)
     async def login_page(request: Request):
         if is_authenticated(request):
@@ -410,12 +438,25 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         ok: str = "",
         err: str = "",
         n: int = 0,
+        folder: str = "",
         _: None = Depends(require_admin),
     ):
+        active_id = folder.strip() or None
         try:
+            current_folder, child_folders, files = store.folder_contents(
+                active_id, public_only=False
+            )
+            breadcrumbs = store.folder_path(active_id) if active_id else ()
             records = store.all_files(use_cache=False)
             stats = store.stats()
             folder_tree, folder_flat = store.folder_options(use_cache=False)
+        except NotFound:
+            return admin_error(
+                request,
+                title="Folder not found",
+                message="That folder no longer exists. Return to the root library.",
+                status_code=404,
+            )
         except StoreError:
             logger.exception("admin could not read the file index")
             return admin_error(
@@ -427,15 +468,19 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         folder_labels: dict[str | None, str] = {None: "Root"}
         folder_labels.update({folder.id: label for folder, _, label in folder_tree})
         folder_rows = []
-        for folder, depth, label in folder_flat:
-            direct = [record for record in records if record.folder_id == folder.id]
-            blocked = store.folder_descendant_ids(folder.id, include_self=True)
+        for folder_record, depth, label in folder_flat:
+            direct = [
+                record for record in records if record.folder_id == folder_record.id
+            ]
+            blocked = store.folder_descendant_ids(
+                folder_record.id, include_self=True
+            )
             move_tree = [
                 option for option in folder_tree if option[0].id not in blocked
             ]
             folder_rows.append(
                 {
-                    "folder": folder,
+                    "folder": folder_record,
                     "depth": depth,
                     "label": label,
                     "file_count": len(direct),
@@ -446,7 +491,11 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         notice, error = notice_for(ok, err, max(0, min(n, 10000)))
         return admin_response(
             request,
-            files=records,
+            files=files,
+            current_folder=current_folder,
+            breadcrumbs=breadcrumbs,
+            child_folders=child_folders,
+            active_folder_id=current_folder.id if current_folder else "",
             folder_tree=folder_tree,
             folder_rows=folder_rows,
             folder_labels=folder_labels,
@@ -463,6 +512,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         staged: list[StagedUpload] = []
         current_temp: Path | None = None
         published: list[str] = []
+        return_folder = ""
         form = None
 
         def cleanup_staged() -> None:
@@ -482,10 +532,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 )
             except (MultiPartException, StarletteHTTPException):
                 logger.warning("multipart upload rejected from %s", client_key(request))
-                return RedirectResponse("/?err=too_many", status_code=303)
+                return admin_redirect(None, err="too_many")
             except Exception:
                 logger.exception("multipart parse failed")
-                return RedirectResponse("/?err=upload", status_code=303)
+                return admin_redirect(None, err="upload")
 
             try:
                 require_csrf(request, form.get("csrf"))
@@ -496,6 +546,8 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                     message="The upload form expired. Reload the admin page and try again.",
                     status_code=403,
                 )
+            raw_return = form.get("return_folder")
+            return_folder = raw_return.strip() if isinstance(raw_return, str) else ""
 
             uploads = [
                 (key, value)
@@ -505,9 +557,9 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 and (value.filename or "").strip()
             ]
             if not uploads:
-                return RedirectResponse("/?err=empty", status_code=303)
+                return admin_redirect(return_folder, err="empty")
             if len(uploads) > settings.max_files_per_upload:
-                return RedirectResponse("/?err=too_many", status_code=303)
+                return admin_redirect(return_folder, err="too_many")
 
             raw_folder = form.get("folder_id")
             folder_id = raw_folder.strip() if isinstance(raw_folder, str) else ""
@@ -516,7 +568,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 try:
                     store.get_folder(target_folder)
                 except NotFound:
-                    return RedirectResponse("/?err=folder_missing", status_code=303)
+                    return admin_redirect(return_folder, err="folder_missing")
             raw_note = form.get("note")
             note = sanitize_note(raw_note if isinstance(raw_note, str) else "")
 
@@ -601,21 +653,23 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 published.append(record.id)
             store.add_records([record for _, record in records])
             logger.info("admin uploaded %s file(s), published=%s", len(records), publish)
-            return RedirectResponse(f"/?ok=uploaded&n={len(records)}", status_code=303)
+            return admin_redirect(
+                target_folder, ok="uploaded", n=len(records)
+            )
         except InvalidName:
             cleanup_staged()
-            return RedirectResponse("/?err=upload_invalid", status_code=303)
+            return admin_redirect(return_folder, err="upload_invalid")
         except FileTooLarge:
             cleanup_staged()
-            return RedirectResponse("/?err=too_large", status_code=303)
+            return admin_redirect(return_folder, err="too_large")
         except (StoreError, OSError):
             logger.exception("upload failed")
             cleanup_staged()
-            return RedirectResponse("/?err=store", status_code=303)
+            return admin_redirect(return_folder, err="store")
         except Exception:
             logger.exception("unexpected upload failure")
             cleanup_staged()
-            return RedirectResponse("/?err=upload", status_code=303)
+            return admin_redirect(return_folder, err="upload")
         finally:
             for item in staged:
                 _safe_unlink(item.temp_path)
@@ -630,6 +684,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         name: str = Form(default="", max_length=200),
         parent_id: str = Form(default=""),
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -642,23 +697,25 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 message="The form expired. Reload the admin page and try again.",
                 status_code=403,
             )
+        parent = parent_id.strip() or None
         try:
-            folder = store.create_folder(name, parent_id.strip() or None)
+            folder = store.create_folder(name, parent)
         except InvalidName:
-            return RedirectResponse("/?err=folder_invalid", status_code=303)
+            return admin_redirect(return_folder, err="folder_invalid")
         except NotFound:
-            return RedirectResponse("/?err=folder_missing", status_code=303)
+            return admin_redirect(return_folder, err="folder_missing")
         except StoreError:
             logger.exception("could not create folder")
-            return RedirectResponse("/?err=store", status_code=303)
+            return admin_redirect(return_folder, err="store")
         logger.info("admin created folder %s (%s)", folder.id, folder.name)
-        return RedirectResponse("/?ok=folder_created", status_code=303)
+        return admin_redirect(parent, ok="folder_created")
 
     @app.post("/folders/{folder_id}/rename")
     async def rename_folder(
         request: Request,
         folder_id: str,
         name: str = Form(default="", max_length=200),
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -674,20 +731,21 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         try:
             folder = store.rename_folder(folder_id, name)
         except InvalidName:
-            return RedirectResponse("/?err=folder_invalid", status_code=303)
+            return admin_redirect(return_folder, err="folder_invalid")
         except NotFound:
-            return RedirectResponse("/?err=folder_missing", status_code=303)
+            return admin_redirect(return_folder, err="folder_missing")
         except StoreError:
             logger.exception("could not rename folder")
-            return RedirectResponse("/?err=store", status_code=303)
+            return admin_redirect(return_folder, err="store")
         logger.info("admin renamed folder %s (%s)", folder.id, folder.name)
-        return RedirectResponse("/?ok=folder_renamed", status_code=303)
+        return admin_redirect(return_folder, ok="folder_renamed")
 
     @app.post("/folders/{folder_id}/move")
     async def move_folder(
         request: Request,
         folder_id: str,
         parent_id: str = Form(default=""),
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -703,19 +761,20 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         try:
             folder = store.move_folder(folder_id, parent_id.strip() or None)
         except InvalidName:
-            return RedirectResponse("/?err=folder_move_invalid", status_code=303)
+            return admin_redirect(return_folder, err="folder_move_invalid")
         except NotFound:
-            return RedirectResponse("/?err=folder_missing", status_code=303)
+            return admin_redirect(return_folder, err="folder_missing")
         except StoreError:
             logger.exception("could not move folder")
-            return RedirectResponse("/?err=store", status_code=303)
+            return admin_redirect(return_folder, err="store")
         logger.info("admin moved folder %s (%s)", folder.id, folder.name)
-        return RedirectResponse("/?ok=folder_moved", status_code=303)
+        return admin_redirect(return_folder, ok="folder_moved")
 
     @app.post("/folders/{folder_id}/delete")
     async def delete_folder(
         request: Request,
         folder_id: str,
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -731,14 +790,14 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         try:
             folder = store.delete_folder(folder_id)
         except FolderNotEmpty:
-            return RedirectResponse("/?err=folder_not_empty", status_code=303)
+            return admin_redirect(return_folder, err="folder_not_empty")
         except NotFound:
-            return RedirectResponse("/?err=folder_missing", status_code=303)
+            return admin_redirect(return_folder, err="folder_missing")
         except StoreError:
             logger.exception("could not delete folder")
-            return RedirectResponse("/?err=store", status_code=303)
+            return admin_redirect(return_folder, err="store")
         logger.info("admin deleted folder %s (%s)", folder.id, folder.name)
-        return RedirectResponse("/?ok=folder_deleted", status_code=303)
+        return admin_redirect(return_folder, ok="folder_deleted")
 
     @app.post("/files/{file_id}/edit")
     async def edit_file(
@@ -746,6 +805,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         file_id: str,
         note: str = Form(default="", max_length=500),
         folder_id: str = Form(default=""),
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -758,19 +818,20 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 message="The form expired. Reload the admin page and try again.",
                 status_code=403,
             )
+        target_folder = folder_id.strip() or None
         try:
             record = store.update_file(
-                file_id, folder_id=folder_id.strip() or None, note=note
+                file_id, folder_id=target_folder, note=note
             )
         except NotFound:
             return admin_error(
                 request,
                 title="File or folder not found",
-                message="The file or the selected folder no longer exists.",
+                message="The file or the selected folder no longer exists. Return to the library.",
                 status_code=404,
             )
         logger.info("admin updated file %s", record.id)
-        return RedirectResponse("/?ok=file_updated", status_code=303)
+        return admin_redirect(target_folder, ok="file_updated")
 
     @app.post("/files/bulk-move")
     async def bulk_move_files(
@@ -789,13 +850,15 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                     message="The form expired. Reload the admin page and try again.",
                     status_code=403,
                 )
+            raw_return = form.get("return_folder")
+            return_folder = raw_return.strip() if isinstance(raw_return, str) else ""
             file_ids = [
                 value
                 for key, value in form.multi_items()
                 if key == "file_ids" and isinstance(value, str)
             ]
             if not file_ids:
-                return RedirectResponse("/?err=files_required", status_code=303)
+                return admin_redirect(return_folder, err="files_required")
             raw_folder = form.get("folder_id")
             target_folder = (
                 raw_folder.strip() if isinstance(raw_folder, str) else ""
@@ -804,15 +867,15 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 try:
                     store.get_folder(target_folder)
                 except NotFound:
-                    return RedirectResponse("/?err=folder_missing", status_code=303)
+                    return admin_redirect(return_folder, err="folder_missing")
             try:
                 moved = store.move_files(file_ids, target_folder)
             except NotFound:
-                return RedirectResponse("/?err=files_missing", status_code=303)
+                return admin_redirect(return_folder, err="files_missing")
             except InvalidName:
-                return RedirectResponse("/?err=files_required", status_code=303)
+                return admin_redirect(return_folder, err="files_required")
             logger.info("admin moved %s file(s) to %s", len(moved), target_folder or "root")
-            return RedirectResponse("/?ok=files_moved", status_code=303)
+            return admin_redirect(target_folder, ok="files_moved")
         finally:
             if form is not None:
                 try:
@@ -825,6 +888,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         file_id: str,
         enabled: str | None = Form(default=None),
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -843,15 +907,16 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             return admin_error(
                 request,
                 title="File not found",
-                message="That file no longer exists.",
+                message="That file no longer exists. Return to the library.",
                 status_code=404,
             )
-        return RedirectResponse("/?ok=updated", status_code=303)
+        return admin_redirect(return_folder, ok="updated")
 
     @app.post("/files/{file_id}/delete")
     async def delete_file(
         request: Request,
         file_id: str,
+        return_folder: str = Form(default=""),
         csrf: str = Form(default=""),
         _: None = Depends(require_admin),
     ):
@@ -870,11 +935,11 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             return admin_error(
                 request,
                 title="File not found",
-                message="That file no longer exists.",
+                message="That file no longer exists. Return to the library.",
                 status_code=404,
             )
         logger.info("admin deleted file %s (%s)", record.id, record.name)
-        return RedirectResponse("/?ok=deleted", status_code=303)
+        return admin_redirect(return_folder, ok="deleted")
 
     @app.get("/f/{file_id}")
     async def admin_download(

@@ -1,7 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-13
 
+- Admin library is now a folder browser with Root / folder / subfolder
+  breadcrumbs and child-folder cards.
+- The file list shows only the active folder's direct files instead of every
+  file on the server.
+- Upload target and new-folder parent default to the active folder.
+- Toggle, delete, upload, bulk-move, file-edit and folder actions return to the
+  relevant active folder.
+- Folder management rows highlight the active folder and have an Open action.
+- Added admin browsing and active-folder redirect tests.
 - Give the Compose bridge networks explicit configurable subnets
   (`FILES_PUBLIC_SUBNET`, `FILES_ADMIN_SUBNET`, `FILES_LOCAL_SUBNET`) so a host
   with an exhausted Docker default address pool can still start the stack.

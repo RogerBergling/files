@@ -309,7 +309,8 @@ def test_directory_upload_preserves_tree(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"].startswith("/?ok=uploaded")
+    assert "ok=uploaded" in response.headers["location"]
+    assert f"folder={target.id}" in response.headers["location"]
 
     store = FileStore(data_dir)
     folders = {folder.name: folder for folder in store.all_folders()}
@@ -381,7 +382,8 @@ def test_bulk_move_selected_files(
         follow_redirects=False,
     )
     assert moved.status_code == 303
-    assert moved.headers["location"] == "/?ok=files_moved"
+    assert "ok=files_moved" in moved.headers["location"]
+    assert f"folder={target.id}" in moved.headers["location"]
     assert all(record.folder_id == target.id for record in FileStore(data_dir).all_files())
 
     with TestClient(create_public_app(public_settings)) as public:
@@ -550,6 +552,111 @@ def test_duplicate_folder_name_is_rejected(
     assert second.status_code == 303
     assert second.headers["location"] == "/?err=folder_invalid"
     assert len(FileStore(data_dir).all_folders()) == 1
+
+
+def test_admin_browses_folders_instead_of_all_files(
+    logged_in_admin: TestClient,
+    admin_csrf: str,
+    data_dir: Path,
+):
+    token = csrf_from(logged_in_admin.get("/").text)
+    root_upload = logged_in_admin.post(
+        "/upload",
+        data={"csrf": token, "publish": "1"},
+        files=[("files", ("root.txt", b"root", "text/plain"))],
+        follow_redirects=False,
+    )
+    assert root_upload.status_code == 303
+    folder = logged_in_admin.post(
+        "/folders",
+        data={"csrf": csrf_from(logged_in_admin.get("/").text), "name": "Remote Support", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert folder.status_code == 303
+    target = FileStore(data_dir).all_folders()[0]
+    nested = logged_in_admin.post(
+        "/upload",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "publish": "1",
+            "folder_id": target.id,
+            "return_folder": target.id,
+        },
+        files=[("files", ("nested.txt", b"nested", "text/plain"))],
+        follow_redirects=False,
+    )
+    assert nested.status_code == 303
+    assert "ok=uploaded" in nested.headers["location"]
+    assert f"folder={target.id}" in nested.headers["location"]
+
+    root_page = logged_in_admin.get("/")
+    assert "root.txt" in root_page.text
+    assert "nested.txt" not in root_page.text
+    assert "Remote Support" in root_page.text
+    assert f'href="/?folder={target.id}"' in root_page.text
+
+    folder_page = logged_in_admin.get(f"/?folder={target.id}")
+    assert folder_page.status_code == 200
+    assert "nested.txt" in folder_page.text
+    assert "root.txt" not in folder_page.text
+    assert "Root" in folder_page.text
+    assert "Remote Support" in folder_page.text
+    assert "No files directly" not in folder_page.text
+
+    invalid = logged_in_admin.get("/?folder=does-not-exist")
+    assert invalid.status_code == 404
+
+
+def test_admin_file_actions_return_to_active_folder(
+    logged_in_admin: TestClient,
+    admin_csrf: str,
+    data_dir: Path,
+):
+    token = csrf_from(logged_in_admin.get("/").text)
+    created = logged_in_admin.post(
+        "/folders",
+        data={"csrf": token, "name": "Active", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    folder = FileStore(data_dir).all_folders()[0]
+    uploaded = logged_in_admin.post(
+        "/upload",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "publish": "1",
+            "folder_id": folder.id,
+            "return_folder": folder.id,
+        },
+        files=[("files", ("active.txt", b"active", "text/plain"))],
+        follow_redirects=False,
+    )
+    assert uploaded.status_code == 303
+    record = FileStore(data_dir).all_files()[0]
+
+    toggled = logged_in_admin.post(
+        f"/files/{record.id}/toggle",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "return_folder": folder.id,
+        },
+        follow_redirects=False,
+    )
+    assert toggled.status_code == 303
+    assert f"folder={folder.id}" in toggled.headers["location"]
+    assert "ok=updated" in toggled.headers["location"]
+
+    deleted = logged_in_admin.post(
+        f"/files/{record.id}/delete",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "return_folder": folder.id,
+        },
+        follow_redirects=False,
+    )
+    assert deleted.status_code == 303
+    assert f"folder={folder.id}" in deleted.headers["location"]
+    assert "ok=deleted" in deleted.headers["location"]
 
 
 def test_unauthenticated_upload_does_not_write(admin_client: TestClient, data_dir: Path):

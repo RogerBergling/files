@@ -513,6 +513,8 @@ textarea::placeholder { color: var(--dim); }
 /* Admin library */
 .library { margin-top: 0.5rem; }
 .admin-list { display: flex; flex-direction: column; gap: 0.65rem; }
+.admin-breadcrumbs { margin: 0 0 0.9rem; }
+.admin-folder-grid { margin: 0 0 1rem; }
 .admin-file {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center; gap: 0.85rem; padding: 0.95rem 1.1rem;
@@ -531,6 +533,11 @@ textarea::placeholder { color: var(--dim); }
   background: color-mix(in srgb, var(--panel-2) 45%, transparent);
 }
 .folder-admin-row form { margin: 0; }
+.folder-admin-row.is-active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel-2));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .folder-admin-icon {
   width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
   color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent);

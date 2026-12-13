@@ -70,6 +70,7 @@
 
   <form id="upload-form" method="post" action="/upload" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
     <div class="upload-drop-grid">
       <label class="dropzone" id="dropzone" for="file-input">
         <span class="dropzone-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-upload"></use></svg></span>
@@ -89,7 +90,7 @@
     <div class="upload-fields">
       <div class="field">
         <label for="upload-folder">Target folder <span class="label-optional">upload root</span></label>
-        {{ folder_select("folder_id", "upload-folder", "") }}
+        {{ folder_select("folder_id", "upload-folder", active_folder_id) }}
       </div>
       <div class="field">
         <label for="upload-note">Default note <span class="label-optional">optional</span></label>
@@ -123,13 +124,14 @@
 
   <form class="folder-create-form" method="post" action="/folders">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
     <div class="field">
       <label for="new-folder-name">New folder name</label>
       <input id="new-folder-name" type="text" name="name" maxlength="80" placeholder="e.g. Remote support" required>
     </div>
     <div class="field">
       <label for="new-folder-parent">Parent folder</label>
-      {{ folder_select("parent_id", "new-folder-parent", "") }}
+      {{ folder_select("parent_id", "new-folder-parent", active_folder_id) }}
     </div>
     <button type="submit">
       <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
@@ -140,17 +142,19 @@
   {% if folder_rows %}
   <div class="folder-admin-list">
     {% for item in folder_rows %}
-    <div class="folder-admin-row">
+    <div class="folder-admin-row {{ 'is-active' if active_folder_id and item.folder.id == active_folder_id else '' }}">
       <span class="folder-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
       <div class="folder-admin-main">
         <strong>{{ item.folder.name }}</strong>
         <span class="folder-path">{{ item.label }}</span>
       </div>
       <span class="pill">{{ item.file_count }} {{ "file" if item.file_count == 1 else "files" }} · {{ item.enabled }} public</span>
+      <a class="button btn-ghost btn-small" href="/?folder={{ item.folder.id }}">Open</a>
       <details class="inline-editor">
         <summary>Rename</summary>
         <form method="post" action="/folders/{{ item.folder.id }}/rename">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
           <input type="text" name="name" value="{{ item.folder.name }}" maxlength="80" required aria-label="New name for {{ item.folder.name }}">
           <button class="button btn-small" type="submit">Save</button>
         </form>
@@ -159,6 +163,7 @@
         <summary>Move</summary>
         <form method="post" action="/folders/{{ item.folder.id }}/move">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
           <select name="parent_id" aria-label="New parent for {{ item.folder.name }}">
             <option value="" {% if item.folder.parent_id is none %}selected{% endif %}>Root</option>
             {% for folder, depth, label in item.move_tree %}
@@ -170,6 +175,7 @@
       </details>
       <form class="delete-form" method="post" action="/folders/{{ item.folder.id }}/delete" data-confirm="Delete folder {{ item.label }}? It must be empty.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
         <button class="btn-danger btn-small" type="submit">
           <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg>
           Delete
@@ -184,17 +190,58 @@
 </section>
 
 <section class="library" aria-labelledby="library-title">
+  {% if breadcrumbs %}
+  <nav class="breadcrumbs admin-breadcrumbs" aria-label="Folder breadcrumb">
+    <a href="/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
+      Root
+    </a>
+    {% for crumb in breadcrumbs %}
+    <span class="crumb-sep" aria-hidden="true">/</span>
+    {% if loop.last %}
+    <span class="crumb-current" aria-current="page">{{ crumb.name }}</span>
+    {% else %}
+    <a href="/?folder={{ crumb.id }}">{{ crumb.name }}</a>
+    {% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+
   <div class="section-head">
     <div>
-      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Library</p>
-      <h2 id="library-title">All files</h2>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>{{ "Folder" if current_folder else "Library" }}</p>
+      <h2 id="library-title">{{ current_folder.name if current_folder else "Root files" }}</h2>
     </div>
-    <p class="section-note">Disabled files are hidden from the public page and cannot be downloaded there.</p>
+    <p class="section-note">{{ files|length }} {{ "file" if files|length == 1 else "files" }} here · {{ child_folders|length }} {{ "subfolder" if child_folders|length == 1 else "subfolders" }}</p>
   </div>
+
+  {% if child_folders %}
+  <div class="folder-grid admin-folder-grid">
+    {% for summary in child_folders %}
+    <a class="folder-card" href="/?folder={{ summary.folder.id }}">
+      <span class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+      <span class="folder-copy">
+        <strong>{{ summary.folder.name }}</strong>
+        <span>
+          {{ summary.file_count }} {{ "file" if summary.file_count == 1 else "files" }}
+          <span class="meta-dot" aria-hidden="true">·</span>
+          {{ summary.total_bytes|filesize }}
+          {% if summary.child_count %}
+          <span class="meta-dot" aria-hidden="true">·</span>
+          {{ summary.child_count }} {{ "subfolder" if summary.child_count == 1 else "subfolders" }}
+          {% endif %}
+        </span>
+      </span>
+      <svg class="folder-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-external"></use></svg>
+    </a>
+    {% endfor %}
+  </div>
+  {% endif %}
 
   {% if files %}
   <form id="bulk-move-form" class="bulk-bar" method="post" action="/files/bulk-move">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
     <label class="checkbox-row bulk-select-all">
       <input type="checkbox" id="select-all-files">
       <span>Select all</span>
@@ -234,6 +281,7 @@
       <div class="admin-actions">
         <form class="toggle-form" method="post" action="/files/{{ f.id }}/toggle">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
           <label class="switch" title="{{ 'Disable public access' if f.enabled else 'Enable public access' }}">
             <input type="checkbox" name="enabled" value="1" {% if f.enabled %}checked{% endif %}>
             <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
@@ -247,6 +295,7 @@
         </a>
         <form class="delete-form" method="post" action="/files/{{ f.id }}/delete" data-confirm="Delete {{ f.name }}? This cannot be undone.">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
           <button class="btn-danger btn-small" type="submit">
             <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg>
             Delete
@@ -257,6 +306,7 @@
         <summary>Edit note &amp; folder</summary>
         <form class="file-edit-form" method="post" action="/files/{{ f.id }}/edit">
           <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
           <div class="field field-grow">
             <label for="note-{{ f.id }}">Note</label>
             <textarea id="note-{{ f.id }}" name="note" maxlength="500" rows="3" placeholder="What is this file for?">{{ f.note }}</textarea>
@@ -274,8 +324,16 @@
   {% else %}
   <div class="empty-state panel">
     <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
-    <h2>No files yet</h2>
-    <p>Upload the first file above and it will appear here and on the public shelf.</p>
+    {% if current_folder and child_folders %}
+    <h2>No files directly in this folder</h2>
+    <p>Open a subfolder above, or upload a file into this folder.</p>
+    {% elif current_folder %}
+    <h2>This folder is empty</h2>
+    <p>Upload a file here or create a subfolder.</p>
+    {% else %}
+    <h2>No files at the root</h2>
+    <p>Upload the first file above or open a folder.</p>
+    {% endif %}
   </div>
   {% endif %}
 </section>

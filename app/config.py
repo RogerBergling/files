@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from app.passwords import hash_password, validate_password_hash
 
 APP_NAME = "Files"
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.3.0"
 APP_TAGLINE = "Read-only downloads"
 
 DEFAULT_THEME = "dark"

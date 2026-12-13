@@ -1,6 +1,6 @@
 # Files
 
-**Project facts:** version **0.2.1** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 71 tests · two-service Docker deployment · multi-arch GHCR image.
+**Project facts:** version **0.3.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 73 tests · two-service Docker deployment · multi-arch GHCR image.
 
 A deliberately small file shelf: a public page where anyone can download what
 the operator has published, and a separate administration interface for
@@ -21,11 +21,13 @@ routed by the public HAProxy frontend.
   nested folder tree (create, rename, move, delete empty folders), per-file
   notes, bulk file moves, a per-file public/disabled switch, delete, and an
   operator download link.
-- **Folders** are display metadata. The upload form targets a folder; a
-  directory upload recreates the selected directory and its subfolders under
-  that target. Files can be moved individually or in bulk, and folders can be
-  moved to a new parent. Folder moves are cycle-checked and reject duplicate
-  sibling names.
+- **Folders** are display metadata. The admin library browses one active
+  folder at a time: Root / folder / subfolder breadcrumbs, clickable subfolder
+  cards, and only the active folder's files in the list. The upload form
+  targets a folder (defaulting to the active one); a directory upload recreates
+  the selected directory and its subfolders under that target. Files can be
+  moved individually or in bulk, and folders can be moved to a new parent.
+  Folder moves are cycle-checked and reject duplicate sibling names.
 - **Notes** are plain-text public metadata, capped at 500 characters, shown
   under the filename on both the public page and the admin console.
 - **Disabled** means hidden and undownloadable: the file disappears from the
@@ -37,7 +39,7 @@ routed by the public HAProxy frontend.
 
 ## Screenshots
 
-These are captures of the actual v0.2.1 interfaces with illustrative sample
+These are captures of the actual v0.3.0 interfaces with illustrative sample
 files. The public app has no write path; the admin stays on the local network.
 
 ### User interface
@@ -62,11 +64,11 @@ files. The public app has no write path; the admin stays on the local network.
   <img src="docs/screenshots/login.png" width="68%" alt="Files admin sign-in page" />
 </p>
 
-**Operator console** — directory upload, folder tree, notes, bulk moves and
-public/disabled controls:
+**Operator console** — active-folder browsing, directory upload, folder tree,
+notes, bulk moves and public/disabled controls:
 
 <p align="center">
-  <img src="docs/screenshots/admin.png" width="100%" alt="Files admin console with folder upload, bulk move bar, folder controls and file notes" />
+  <img src="docs/screenshots/admin.png" width="100%" alt="Files admin console browsing the active Remote Support folder, with breadcrumbs, subfolder cards, folder upload, bulk move bar and file notes" />
 </p>
 
 ## Architecture
@@ -363,7 +365,7 @@ Release procedure:
 
 1. Bump `APP_VERSION` in `app/config.py` and `__version__` in `app/__init__.py`.
 2. Commit and push `main`.
-3. Tag and push: `git tag v0.2.1 && git push origin v0.2.1`.
+3. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`.
 4. Watch the workflow with `gh run watch` or the Actions tab.
 
 If the package exists and the push is denied, open the package settings on
@@ -380,7 +382,7 @@ echo "$CR_PAT" | docker login ghcr.io -u RogerBergling --password-stdin
 Pin a digest on production hosts rather than running `latest` blindly:
 
 ```bash
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.2.1
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.3.0
 # set FILES_IMAGE=ghcr.io/rogerbergling/files@sha256:... in .env
 ```
 
@@ -424,7 +426,7 @@ app/
   web.py            templates, security headers, origin checks, middleware
   templates/        Jinja2 templates (no inline scripts or styles)
   static/           CSS, small vanilla JS, favicon
-tests/              71 pytest tests
+tests/              73 pytest tests
 deploy/             HAProxy example
 examples/           local Compose and example-file guide
 docs/               icon assets, screenshots and security review
