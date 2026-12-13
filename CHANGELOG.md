@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.1 — 2026-12-13
+
+- Security review of the public application and deployment path. No Critical or
+  High code findings; residual risks documented in
+  `docs/security-review-2026-12-13.md`.
+- Harden Content-Disposition generation against control-character/header
+  injection.
+- Enforce the request-body limit on chunked bodies, not only Content-Length.
+- Add adversarial tests for host validation, symlink objects, unsafe indexes,
+  XSS escaping, header injection, read-only writes and Range downloads.
+- Add Ruff security rules and Bandit to CI.
+- Add a loopback-only example Compose file, example-file guide and refreshed
+  user/admin screenshots.
+
 ## 0.2.0 — 2026-12-13
 
 - Upload a whole directory from the admin form. Subfolders are recreated under

@@ -1,0 +1,100 @@
+services:
+  # Local development / single-host demo. Public and admin are both bound to
+  # loopback. Use the root docker-compose.yml for production with HAProxy.
+  files-public:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: files:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "1000:1000"
+    command:
+      - uvicorn
+      - app.serve_public:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+      - --no-server-header
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - files_local_data:/data:ro
+    environment:
+      - APP_THEME=${APP_THEME:-dark}
+      - DATA_DIR=/data
+      - PUBLIC_BASE_URL=http://127.0.0.1:8000
+      - TRUSTED_HOSTS=127.0.0.1,localhost
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+
+  files-admin:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: files:local
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "1000:1000"
+    command:
+      - uvicorn
+      - app.serve_admin:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+      - --workers
+      - "1"
+      - --no-server-header
+    ports:
+      - "127.0.0.1:8081:8001"
+    volumes:
+      - files_local_data:/data
+    environment:
+      - APP_THEME=${APP_THEME:-dark}
+      - DATA_DIR=/data
+      - TMPDIR=/data/tmp
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:-}
+      - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET:?set ADMIN_SESSION_SECRET in .env}
+      - ADMIN_TRUSTED_HOSTS=127.0.0.1,localhost
+      - ADMIN_BASE_URL=http://127.0.0.1:8081
+      - ADMIN_HTTPS=0
+      - ADMIN_ALLOWED_NETWORKS=127.0.0.0/8,::1/128
+      - ADMIN_SESSION_HOURS=${ADMIN_SESSION_HOURS:-12}
+      - ADMIN_LOGIN_MAX_ATTEMPTS=${ADMIN_LOGIN_MAX_ATTEMPTS:-5}
+      - ADMIN_LOGIN_WINDOW_SECONDS=${ADMIN_LOGIN_WINDOW_SECONDS:-900}
+      - MAX_UPLOAD_BYTES=${MAX_UPLOAD_BYTES:-2147483648}
+      - MAX_FILES_PER_UPLOAD=${MAX_FILES_PER_UPLOAD:-200}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+
+volumes:
+  files_local_data:

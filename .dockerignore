@@ -35,6 +35,7 @@ __pycache__
 htmlcov
 tests
 docs
+examples
 data
 secrets
 *.sqlite

@@ -1,4 +1,5 @@
 -r requirements.in
+bandit
 httpx2
 pip-audit
 pytest

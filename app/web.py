@@ -11,6 +11,7 @@ from urllib.parse import quote, urlparse
 
 from fastapi import Request
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import PlainTextResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
@@ -165,10 +166,13 @@ class SameOriginMiddleware(BaseHTTPMiddleware):
 
 
 class BodySizeLimitMiddleware:
-    """Fast rejection for declared oversized request bodies.
+    """Reject oversized request bodies, including chunked bodies.
 
-    The upload route additionally counts bytes while streaming, so a missing
-    or false Content-Length cannot bypass the budget.
+    Content-Length gives a cheap early rejection. The wrapped ``receive``
+    enforces the same ceiling while bytes arrive, so omitting or lying about
+    Content-Length cannot spool an unbounded multipart body to disk. The
+    inner Starlette exception middleware turns the raised 413 into a normal
+    response for both JSON and HTML apps.
     """
 
     def __init__(self, app: ASGIApp, *, max_bytes: int):
@@ -176,21 +180,38 @@ class BodySizeLimitMiddleware:
         self.max_bytes = max_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http":
-            headers = dict(scope.get("headers", []))
-            raw_length = headers.get(b"content-length")
-            if raw_length is not None:
-                try:
-                    length = int(raw_length)
-                except ValueError:
-                    response = PlainTextResponse("Invalid Content-Length", status_code=400)
-                    await response(scope, receive, send)
-                    return
-                if length > self.max_bytes:
-                    response = PlainTextResponse("Request body too large", status_code=413)
-                    await response(scope, receive, send)
-                    return
-        await self.app(scope, receive, send)
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        headers = dict(scope.get("headers", []))
+        raw_length = headers.get(b"content-length")
+        if raw_length is not None:
+            try:
+                length = int(raw_length)
+            except ValueError:
+                response = PlainTextResponse("Invalid Content-Length", status_code=400)
+                await response(scope, receive, send)
+                return
+            if length > self.max_bytes:
+                response = PlainTextResponse("Request body too large", status_code=413)
+                await response(scope, receive, send)
+                return
+
+        received = 0
+
+        async def limited_receive() -> dict:
+            nonlocal received
+            message = await receive()
+            if message.get("type") == "http.request":
+                received += len(message.get("body", b""))
+                if received > self.max_bytes:
+                    raise StarletteHTTPException(
+                        status_code=413, detail="Request body too large"
+                    )
+            return message
+
+        await self.app(scope, limited_receive, send)
 
 
 class AdminNetworkGuard:
@@ -222,10 +243,22 @@ class AdminNetworkGuard:
 
 
 def content_disposition(filename: str) -> str:
+    """Build an attachment header safe for arbitrary display filenames.
+
+    Index validation already rejects control characters, but this function is
+    also the last line of defence: strip CR/LF and other non-printable ASCII
+    from the quoted fallback, then percent-encode the full Unicode name in
+    ``filename*``.
+    """
     fallback = (
         unicodedata.normalize("NFKD", filename)
         .encode("ascii", "ignore")
         .decode("ascii")
+    )
+    fallback = "".join(
+        character
+        for character in fallback
+        if 0x20 <= ord(character) < 0x7F
     )
     fallback = fallback.replace("\\", "_").replace('"', "_").replace(";", "_").strip()
     if not fallback:

@@ -1,10 +1,11 @@
-.PHONY: help install test lint audit run-admin run-public hash
+.PHONY: help install test lint audit security run-admin run-public hash
 
 help:
 	@echo "install    install dev dependencies (hash-locked)"
 	@echo "test       run the test suite"
 	@echo "lint       run ruff"
 	@echo "audit      audit runtime dependencies"
+	@echo "security   run ruff security rules and bandit"
 	@echo "run-public run the public app on 127.0.0.1:8000"
 	@echo "run-admin  run the admin app on 127.0.0.1:8001 (requires ADMIN_* env)"
 	@echo "hash       generate an ADMIN_PASSWORD_HASH"
@@ -20,6 +21,10 @@ lint:
 
 audit:
 	pip-audit -r requirements.txt
+
+security:
+	ruff check app --select S
+	bandit -q -r app -ll
 
 run-public:
 	DATA_DIR=./data uvicorn app.serve_public:app --host 127.0.0.1 --port 8000 --reload

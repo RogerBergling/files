@@ -9,6 +9,12 @@ password, a session cookie or file contents.
 Include the affected version/commit, a minimal reproduction, and the impact.
 This is a small personal service with no bug bounty.
 
+## Review history
+
+- **2026-12-13 — public application:** no Critical/High code findings; two
+  defence-in-depth fixes and additional adversarial tests. Full report:
+  [`docs/security-review-2026-12-13.md`](docs/security-review-2026-12-13.md).
+
 ## Threat model
 
 ### Assets
@@ -52,9 +58,10 @@ This is a small personal service with no bug bounty.
 - **Upload safety.** Random object ids, never client paths. Filenames are
   stripped of path components, control characters and bidi overrides. Folder
   names and file notes are sanitized plain text, validated on index reads, and
-  rendered only through Jinja autoescaping. The multipart body is size-limited
-  and each file is counted while streaming. Writes go to a private temp file,
-  are fsynced, then atomically moved.
+  rendered only through Jinja autoescaping. The request body is capped both
+  from Content-Length and while chunked bytes arrive, and each file is counted
+  while streaming. Writes go to a private temp file, are fsynced, then
+  atomically moved.
 - **Folder tree integrity.** Folder parents and file folder references are
   validated, cycles and duplicate sibling names are rejected, and deletion is
   refused while a folder still has files or children. Folder moves are
@@ -64,15 +71,17 @@ This is a small personal service with no bug bounty.
 - **Download safety.** `application/octet-stream`, `Content-Disposition:
   attachment`, `X-Content-Type-Options: nosniff`. Uploaded HTML/SVG/JS cannot
   execute in the public origin. Object files are checked to be regular,
-  non-symlink files with the indexed size before they are served.
+  non-symlink files with the indexed size before they are served. The
+  Content-Disposition builder strips non-printable characters itself as a
+  final header-injection defence.
 - **Index integrity.** The JSON index is validated on read and replaced
   atomically; writers serialize behind a file lock.
-- **Browser hardening.** CSP without inline script/style, no frames, no
-  referrer policy, permissions policy, COOP/CORP, HSTS on HTTPS, `no-store` on admin
-  and dynamic pages.
+- **Browser hardening.** CSP without inline script/style, no frames, a
+  same-origin referrer policy, permissions policy, COOP/CORP, HSTS on HTTPS and
+  `no-store` on admin and dynamic pages.
 - **Supply chain.** Hash-pinned runtime and dev requirements, pinned GitHub
-  Actions, dependency audit and secret scan in CI, multi-arch images with
-  provenance and SBOM.
+  Actions, Ruff security rules, Bandit, dependency audit and secret scan in CI,
+  multi-arch images with provenance and SBOM.
 
 ## Accepted risks and limits
 
@@ -104,6 +113,17 @@ This is a small personal service with no bug bounty.
 - **Docker socket.** The supplied Compose file does not mount it. Do not add
   Watchtower or any container that needs the Docker socket unless you accept
   root-equivalent host access.
+- **Disabled files share the public data volume.** The public container mounts
+  `/data` read-only, so an RCE in the public app could read disabled objects
+  and metadata directly, bypassing the app-level enabled check. The project is
+  intended for non-secret files. If disabled files become sensitive, split the
+  public and private data views.
+- **Public egress is not restricted by the app.** If the public container is
+  compromised, enabled data could be exfiltrated. Use a host firewall or an
+  egress-controlled Docker network if that matters.
+- **Check-then-open race.** The public download path checks a file with
+  `lstat()` and then lets FileResponse open it. Exploiting the race requires
+  write access to the data volume, which the public container does not have.
 
 ## Hardening checklist
 
@@ -119,3 +139,6 @@ This is a small personal service with no bug bounty.
 - [ ] TLS renews before expiry and HSTS is served on the public name.
 - [ ] No secret files are uploaded, and no note contains a secret.
 - [ ] Folder names reflect public information only.
+- [ ] Public-container egress is restricted if exfiltration resistance is needed.
+- [ ] Disabled-file confidentiality is acceptable; otherwise split the public
+      and private data views before deployment.

@@ -1,6 +1,6 @@
 # Files
 
-**Project facts:** version **0.2.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 57 tests · two-service Docker deployment · multi-arch GHCR image.
+**Project facts:** version **0.2.1** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 71 tests · two-service Docker deployment · multi-arch GHCR image.
 
 A deliberately small file shelf: a public page where anyone can download what
 the operator has published, and a separate administration interface for
@@ -37,17 +37,36 @@ routed by the public HAProxy frontend.
 
 ## Screenshots
 
-These are captures of the actual app with illustrative sample files.
+These are captures of the actual v0.2.1 interfaces with illustrative sample
+files. The public app has no write path; the admin stays on the local network.
+
+### User interface
+
+**Public shelf** — folders, files, notes and download controls:
 
 <p align="center">
-  <img src="docs/screenshots/public.png" width="72%" alt="Public folder shelf" />
+  <img src="docs/screenshots/public.png" width="100%" alt="Public Files shelf showing folders and downloadable files" />
 </p>
+
+**Folder browsing** — breadcrumbs, nested folders and file notes:
+
 <p align="center">
-  <img src="docs/screenshots/folder.png" width="49%" alt="Public folder view" />
-  <img src="docs/screenshots/login.png" width="49%" alt="Admin sign-in" />
+  <img src="docs/screenshots/folder.png" width="100%" alt="Public folder view with nested folders and notes" />
 </p>
+
+### Admin interface
+
+**Sign-in** — separate port, password plus session/CSRF protection:
+
 <p align="center">
-  <img src="docs/screenshots/admin.png" width="92%" alt="Admin console with folders, notes and file controls" />
+  <img src="docs/screenshots/login.png" width="68%" alt="Files admin sign-in page" />
+</p>
+
+**Operator console** — directory upload, folder tree, notes, bulk moves and
+public/disabled controls:
+
+<p align="center">
+  <img src="docs/screenshots/admin.png" width="100%" alt="Files admin console with folder upload, bulk move bar, folder controls and file notes" />
 </p>
 
 ## Architecture
@@ -153,6 +172,22 @@ page is then served by HAProxy from `127.0.0.1:8000`. A sample frontend lives in
 
 The admin is **not** reachable through HAProxy. It is bound to
 `ADMIN_BIND_IP`; the default `127.0.0.1` means this host only.
+
+## Example files
+
+- [`.env.example`](.env.example) — copy to `.env`, then set the admin
+  password/hash and session secret. Never commit `.env`.
+- [`docker-compose.yml`](docker-compose.yml) — production example: public and
+  admin services, read-only public data, separate networks, LAN-bound admin.
+- [`examples/docker-compose.local.yml`](examples/docker-compose.local.yml) —
+  loopback-only two-service development stack with no HAProxy.
+- [`deploy/haproxy-files.cfg.example`](deploy/haproxy-files.cfg.example) —
+  TLS-terminating public frontend; the admin port is never proxied.
+- [`examples/README.md`](examples/README.md) — commands for the local stack.
+
+The root `.env.example` and `docker-compose.yml` are the canonical production
+examples; the local Compose file is a convenience for trying the app without a
+proxy.
 
 ## Configuration
 
@@ -309,7 +344,7 @@ Release procedure:
 
 1. Bump `APP_VERSION` in `app/config.py` and `__version__` in `app/__init__.py`.
 2. Commit and push `main`.
-3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. Tag and push: `git tag v0.2.1 && git push origin v0.2.1`.
 4. Watch the workflow with `gh run watch` or the Actions tab.
 
 If the package exists and the push is denied, open the package settings on
@@ -326,7 +361,7 @@ echo "$CR_PAT" | docker login ghcr.io -u RogerBergling --password-stdin
 Pin a digest on production hosts rather than running `latest` blindly:
 
 ```bash
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.2.0
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.2.1
 # set FILES_IMAGE=ghcr.io/rogerbergling/files@sha256:... in .env
 ```
 
@@ -370,9 +405,10 @@ app/
   web.py            templates, security headers, origin checks, middleware
   templates/        Jinja2 templates (no inline scripts or styles)
   static/           CSS, small vanilla JS, favicon
-tests/              57 pytest tests
+tests/              71 pytest tests
 deploy/             HAProxy example
-docs/               icon assets and screenshots
+examples/           local Compose and example-file guide
+docs/               icon assets, screenshots and security review
 ```
 
 ## Known limits
@@ -391,7 +427,15 @@ docs/               icon assets and screenshots
 - Directory upload recreates folders from file paths only; empty directories are
   not represented. Directory imports are limited to 16 nested levels.
 
-See [SECURITY.md](SECURITY.md) for the full threat model and reporting process.
+## Security review
+
+The public-facing code path was reviewed on 2026-12-13. The report includes
+the request surface, controls, residual risks and verification commands:
+
+[`docs/security-review-2026-12-13.md`](docs/security-review-2026-12-13.md)
+
+See [SECURITY.md](SECURITY.md) for the threat model, reporting process and
+hardening checklist.
 
 ## License
 

@@ -37,6 +37,11 @@ jobs:
       - name: Lint
         run: ruff check app tests
 
+      - name: Static security analysis
+        run: |
+          ruff check app --select S
+          bandit -q -r app -ll
+
       - name: Audit runtime dependencies
         run: pip-audit -r requirements.txt
 

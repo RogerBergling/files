@@ -211,7 +211,7 @@ The volume name is derived from the Compose project directory. Confirm it with
 ## 9. Upgrades and rollback
 
 ```bash
-# set FILES_IMAGE=ghcr.io/rogerbergling/files:v0.2.0 (or a digest) in .env
+# set FILES_IMAGE=ghcr.io/rogerbergling/files:v0.2.1 (or a digest) in .env
 docker compose pull
 docker compose up -d
 docker compose ps
