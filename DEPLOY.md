@@ -165,7 +165,10 @@ Expected: HAProxy on `:443`, Files public on `127.0.0.1:8000`, Files admin on
 2. Sign in with the admin password.
 3. Create `Remote support`, then select it as the parent and create `Windows`.
 4. Upload a test file into `Windows` with a note such as "Support tool for
-   Windows", leaving **Publish immediately** checked.
+   Windows", leaving **Publish immediately** checked. Try **Upload a
+   directory** with a small nested folder and confirm the subfolders appear
+   under the target. Then select files in the library and use **Move
+   selected**, and move a folder with its **Move** control.
 5. Open the public site, open `Remote support`, then `Windows`, and download it.
 6. Toggle the file off; confirm it disappears and its public link returns 404.
 7. Re-enable it, edit the note or move it, then delete it when finished.

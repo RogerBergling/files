@@ -18,6 +18,7 @@ from app.store import (
     sanitize_filename,
     sanitize_folder_name,
     sanitize_note,
+    sanitize_relative_file_path,
     utc_now,
 )
 
@@ -132,6 +133,82 @@ def test_file_can_move_and_carry_a_note(tmp_path):
     assert store.folder_contents(folder.id, public_only=True)[2][0].id == record.id
     with pytest.raises(NotFound):
         store.update_file(record.id, folder_id="not-a-folder-id", note="")
+
+
+def test_relative_directory_paths():
+    assert sanitize_relative_file_path("photos/2026/file.jpg") == (
+        ("photos", "2026"),
+        "file.jpg",
+    )
+    assert sanitize_relative_file_path(r"Windows\Tools\tool.exe") == (
+        ("Windows", "Tools"),
+        "tool.exe",
+    )
+    for bad in ("", "/absolute/file.txt", "../file.txt", "dir/../file.txt", "dir//file.txt", "dir/"):
+        with pytest.raises(InvalidName):
+            sanitize_relative_file_path(bad)
+    with pytest.raises(InvalidName):
+        sanitize_relative_file_path("/".join(["a"] * 17 + ["file.txt"]))
+
+
+def test_ensure_folder_paths_and_moves(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    paths = {
+        ("Remote support",),
+        ("Remote support", "Windows"),
+        ("Drivers",),
+    }
+    ids = store.ensure_folder_paths(None, paths)
+    assert len(ids) == 3
+    assert store.folder_label(ids[("Remote support", "Windows")]) == "Remote support / Windows"
+    # Existing sibling names are reused case-insensitively.
+    again = store.ensure_folder_paths(None, {("remote support", "windows")})
+    assert again[("remote support", "windows")] == ids[("Remote support", "Windows")]
+    assert len(store.all_folders()) == 3
+
+    support = ids[("Remote support",)]
+    windows = ids[("Remote support", "Windows")]
+    drivers = ids[("Drivers",)]
+    body = b"x"
+    record = FileRecord(
+        id=new_id(),
+        name="tool.exe",
+        size=1,
+        sha256=hashlib.sha256(body).hexdigest(),
+        created_at=utc_now(),
+        folder_id=windows,
+    )
+    (store.files_dir / record.id).write_bytes(body)
+    store.add_records([record])
+
+    moved = store.move_files([record.id], drivers)
+    assert moved[0].folder_id == drivers
+    assert store.get(record.id).folder_id == drivers
+
+    # Moving a folder under its own descendant is refused.
+    with pytest.raises(InvalidName):
+        store.move_folder(support, windows)
+    # Moving the child folder to root is allowed.
+    moved_folder = store.move_folder(windows, None)
+    assert moved_folder.parent_id is None
+    assert store.folder_label(windows) == "Windows"
+    assert support in store.folder_descendant_ids(ids[("Remote support",)], include_self=True)
+    assert windows not in store.folder_descendant_ids(ids[("Remote support",)])
+
+
+def test_move_folder_rejects_duplicate_sibling(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    a = store.create_folder("A", None)
+    b = store.create_folder("B", None)
+    store.create_folder("Same", a.id)
+    store.create_folder("Same", b.id)
+    source = next(
+        folder for folder in store.all_folders() if folder.name == "Same" and folder.parent_id == a.id
+    )
+    with pytest.raises(InvalidName):
+        store.move_folder(source.id, b.id)
 
 
 def test_v1_index_is_migrated_on_read(tmp_path):

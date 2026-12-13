@@ -46,6 +46,7 @@ TMP_DIR_NAME = "tmp"
 LOCK_NAME = ".index.lock"
 MAX_NOTE_LENGTH = 500
 MAX_FOLDER_NAME_LENGTH = 80
+MAX_FOLDER_DEPTH = 16
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{20,64}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -273,6 +274,35 @@ def sanitize_note(value: str | None) -> str:
     note = _BIDI_RE.sub("", note)
     note = "\n".join(line.rstrip() for line in note.split("\n")).strip()
     return note[:MAX_NOTE_LENGTH].strip()
+
+
+def sanitize_relative_file_path(value: str | None) -> tuple[tuple[str, ...], str]:
+    """Normalize a browser directory-upload filename.
+
+    Browsers submit a directory selection as multipart filenames containing
+    the relative path, for example ``folder/sub/file.txt``. Return
+    ``(folder_parts, filename)`` with every component sanitized. Absolute
+    paths, empty components and ``.``/``..`` are rejected rather than collapsed
+    so a malformed client cannot create surprising trees.
+    """
+    raw = unicodedata.normalize("NFC", value or "").replace("\\", "/")
+    if not raw or raw.startswith("/") or "\x00" in raw:
+        raise InvalidName("directory upload contains an invalid path")
+    parts = raw.split("/")
+    if len(parts) > MAX_FOLDER_DEPTH + 1:
+        raise InvalidName("directory upload is nested too deeply")
+    if any(part in {"", ".", ".."} for part in parts):
+        raise InvalidName("directory upload contains an invalid path")
+    folders: list[str] = []
+    for part in parts[:-1]:
+        clean = sanitize_folder_name(part)
+        if not clean:
+            raise InvalidName("directory upload contains an invalid folder name")
+        folders.append(clean)
+    filename = sanitize_filename(parts[-1])
+    if not filename:
+        raise InvalidName("directory upload contains an invalid filename")
+    return tuple(folders), filename
 
 
 def format_bytes(value: int) -> str:
@@ -533,6 +563,73 @@ class FileStore:
         )
         return tree, flat
 
+    def ensure_folder_paths(
+        self, parent_id: str | None, paths: set[tuple[str, ...]]
+    ) -> dict[tuple[str, ...], str]:
+        """Create any missing folders for relative directory-upload paths.
+
+        Existing sibling names are matched case-insensitively, so uploading
+        two directories with differently-cased names reuses the first folder
+        instead of creating a near-duplicate.
+        """
+        self._require_writable()
+        if not paths:
+            return {}
+        with self._exclusive():
+            snapshot = self._read_index_uncached()
+            if parent_id is not None and not any(
+                folder.id == parent_id for folder in snapshot.folders
+            ):
+                raise NotFound("parent folder not found")
+            folders = list(snapshot.folders)
+            by_parent_name = {
+                (folder.parent_id, folder.name.casefold()): folder for folder in folders
+            }
+            result: dict[tuple[str, ...], str] = {}
+            created = False
+            for path in sorted(paths, key=lambda item: (len(item), item)):
+                if len(path) > MAX_FOLDER_DEPTH:
+                    raise InvalidName("directory upload is nested too deeply")
+                current = parent_id
+                for part in path:
+                    clean = sanitize_folder_name(part)
+                    if not clean:
+                        raise InvalidName("directory upload contains an invalid folder name")
+                    key = (current, clean.casefold())
+                    existing = by_parent_name.get(key)
+                    if existing is not None:
+                        current = existing.id
+                        continue
+                    record = FolderRecord(
+                        id=new_id(),
+                        name=clean,
+                        parent_id=current,
+                        created_at=utc_now(),
+                    )
+                    folders.append(record)
+                    by_parent_name[key] = record
+                    current = record.id
+                    created = True
+                if current is None:
+                    raise InvalidName("directory upload has an empty path")
+                result[path] = current
+            if created:
+                self._write_index(
+                    IndexSnapshot(folders=tuple(folders), files=snapshot.files)
+                )
+        self._cache_key = None
+        return result
+
+    def folder_descendant_ids(
+        self, folder_id: str, *, include_self: bool = False
+    ) -> frozenset[str]:
+        snapshot = self._read_index(use_cache=True)
+        self.get_folder(folder_id)
+        found = self._descendant_ids(folder_id, snapshot)
+        if not include_self:
+            found = found - {folder_id}
+        return frozenset(found)
+
     def _descendant_ids(self, folder_id: str, snapshot: IndexSnapshot) -> set[str]:
         children: dict[str | None, list[str]] = {}
         for folder in snapshot.folders:
@@ -655,6 +752,40 @@ class FileStore:
         self._cache_key = None
         return found
 
+    def move_files(self, file_ids: list[str], folder_id: str | None) -> list[FileRecord]:
+        self._require_writable()
+        unique_ids = list(dict.fromkeys(file_ids))
+        if not unique_ids:
+            raise InvalidName("select at least one file")
+        with self._exclusive():
+            snapshot = self._read_index_uncached()
+            if folder_id is not None and not any(
+                folder.id == folder_id for folder in snapshot.folders
+            ):
+                raise NotFound("folder not found")
+            wanted = set(unique_ids)
+            found: dict[str, FileRecord] = {}
+            updated: list[FileRecord] = []
+            for record in snapshot.files:
+                if record.id in wanted:
+                    record = FileRecord(
+                        id=record.id,
+                        name=record.name,
+                        size=record.size,
+                        sha256=record.sha256,
+                        created_at=record.created_at,
+                        enabled=record.enabled,
+                        folder_id=folder_id,
+                        note=record.note,
+                    )
+                    found[record.id] = record
+                updated.append(record)
+            if len(found) != len(wanted):
+                raise NotFound("one or more files were not found")
+            self._write_index(IndexSnapshot(folders=snapshot.folders, files=tuple(updated)))
+        self._cache_key = None
+        return [found[file_id] for file_id in unique_ids]
+
     def set_enabled(self, file_id: str, enabled: bool) -> FileRecord:
         self._require_writable()
         with self._exclusive():
@@ -751,6 +882,49 @@ class FileStore:
                     id=folder.id,
                     name=clean_name,
                     parent_id=folder.parent_id,
+                    created_at=folder.created_at,
+                )
+                if folder.id == folder_id
+                else folder
+                for folder in snapshot.folders
+            )
+            self._write_index(IndexSnapshot(folders=updated, files=snapshot.files))
+        self._cache_key = None
+        return next(folder for folder in updated if folder.id == folder_id)
+
+    def move_folder(self, folder_id: str, parent_id: str | None) -> FolderRecord:
+        self._require_writable()
+        with self._exclusive():
+            snapshot = self._read_index_uncached()
+            target = next((folder for folder in snapshot.folders if folder.id == folder_id), None)
+            if target is None:
+                raise NotFound("folder not found")
+            by_id = {folder.id: folder for folder in snapshot.folders}
+            if parent_id is not None:
+                parent = by_id.get(parent_id)
+                if parent is None:
+                    raise NotFound("parent folder not found")
+                current: FolderRecord | None = parent
+                seen: set[str] = set()
+                while current is not None:
+                    if current.id == folder_id:
+                        raise InvalidName("cannot move a folder into itself or a descendant")
+                    if current.id in seen:
+                        raise StoreError("folder cycle")
+                    seen.add(current.id)
+                    current = by_id.get(current.parent_id) if current.parent_id else None
+            for folder in snapshot.folders:
+                if (
+                    folder.id != folder_id
+                    and folder.parent_id == parent_id
+                    and folder.name.casefold() == target.name.casefold()
+                ):
+                    raise InvalidName("a folder with that name already exists in the destination")
+            updated = tuple(
+                FolderRecord(
+                    id=folder.id,
+                    name=folder.name,
+                    parent_id=parent_id,
                     created_at=folder.created_at,
                 )
                 if folder.id == folder_id

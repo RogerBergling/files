@@ -57,7 +57,10 @@ This is a small personal service with no bug bounty.
   are fsynced, then atomically moved.
 - **Folder tree integrity.** Folder parents and file folder references are
   validated, cycles and duplicate sibling names are rejected, and deletion is
-  refused while a folder still has files or children.
+  refused while a folder still has files or children. Folder moves are
+  cycle-checked. Directory-upload paths are split into sanitized components;
+  absolute paths, empty components and `.`/`..` are rejected, and nesting is
+  capped at 16 levels.
 - **Download safety.** `application/octet-stream`, `Content-Disposition:
   attachment`, `X-Content-Type-Options: nosniff`. Uploaded HTML/SVG/JS cannot
   execute in the public origin. Object files are checked to be regular,

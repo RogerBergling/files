@@ -18,6 +18,7 @@ import threading
 import time
 from collections import deque
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
@@ -45,6 +46,7 @@ from app.store import (
     new_id,
     sanitize_filename,
     sanitize_note,
+    sanitize_relative_file_path,
     utc_now,
 )
 from app.web import (
@@ -67,6 +69,15 @@ COOKIE_NAME_PLAIN = "files_admin_session"
 
 class CsrfError(ValueError):
     pass
+
+
+@dataclass
+class StagedUpload:
+    temp_path: Path
+    name: str
+    folder_parts: tuple[str, ...]
+    size: int
+    sha256: str
 
 
 class LoginLimiter:
@@ -263,6 +274,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             return ("Folder renamed.", "")
         if ok == "folder_deleted":
             return ("Folder deleted.", "")
+        if ok == "folder_moved":
+            return ("Folder moved.", "")
+        if ok == "files_moved":
+            return ("Selected files moved.", "")
         errors = {
             "empty": "Choose at least one file to upload.",
             "too_many": f"Too many files. The limit is {settings.max_files_per_upload} per upload.",
@@ -272,6 +287,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             "folder_invalid": "Enter a folder name, and use a unique name under the selected parent.",
             "folder_missing": "That parent or target folder no longer exists.",
             "folder_not_empty": "Delete or move the folder's contents first.",
+            "folder_move_invalid": "A folder cannot be moved into itself or a descendant, or beside a sibling with the same name.",
+            "files_required": "Select at least one file to move.",
+            "files_missing": "One or more selected files no longer exist.",
+            "upload_invalid": "The directory upload contained an invalid or unsafe path.",
         }
         return ("", errors.get(err, ""))
 
@@ -410,6 +429,10 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         folder_rows = []
         for folder, depth, label in folder_flat:
             direct = [record for record in records if record.folder_id == folder.id]
+            blocked = store.folder_descendant_ids(folder.id, include_self=True)
+            move_tree = [
+                option for option in folder_tree if option[0].id not in blocked
+            ]
             folder_rows.append(
                 {
                     "folder": folder,
@@ -417,6 +440,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                     "label": label,
                     "file_count": len(direct),
                     "enabled": sum(1 for record in direct if record.enabled),
+                    "move_tree": move_tree,
                 }
             )
         notice, error = notice_for(ok, err, max(0, min(n, 10000)))
@@ -436,10 +460,19 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         request: Request,
         _: None = Depends(require_admin),
     ):
-        staged: list[tuple[Path, FileRecord]] = []
+        staged: list[StagedUpload] = []
         current_temp: Path | None = None
         published: list[str] = []
         form = None
+
+        def cleanup_staged() -> None:
+            if current_temp:
+                _safe_unlink(current_temp)
+            for item in staged:
+                _safe_unlink(item.temp_path)
+            for file_id in published:
+                _safe_unlink(store.object_path(file_id))
+
         try:
             try:
                 form = await request.form(
@@ -447,7 +480,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                     max_fields=8,
                     max_part_size=64 * 1024,
                 )
-            except MultiPartException:
+            except (MultiPartException, StarletteHTTPException):
                 logger.warning("multipart upload rejected from %s", client_key(request))
                 return RedirectResponse("/?err=too_many", status_code=303)
             except Exception:
@@ -465,9 +498,9 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 )
 
             uploads = [
-                value
+                (key, value)
                 for key, value in form.multi_items()
-                if key == "files"
+                if key in {"files", "directory"}
                 and isinstance(value, StarletteUploadFile)
                 and (value.filename or "").strip()
             ]
@@ -489,11 +522,18 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
 
             publish = "publish" in form
             total_bytes = 0
-            created_at = utc_now()
 
-            for upload_file in uploads:
-                name = sanitize_filename(upload_file.filename)
-                file_id = new_id()
+            for field_name, upload_file in uploads:
+                try:
+                    if field_name == "directory":
+                        folder_parts, name = sanitize_relative_file_path(
+                            upload_file.filename
+                        )
+                    else:
+                        folder_parts, name = (), sanitize_filename(upload_file.filename)
+                except InvalidName:
+                    await upload_file.close()
+                    raise
                 fd, temp_name = tempfile.mkstemp(prefix="upload-", dir=store.tmp_dir)
                 current_temp = Path(temp_name)
                 digest = hashlib.sha256()
@@ -523,54 +563,62 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                 finally:
                     await upload_file.close()
 
-                record = FileRecord(
-                    id=file_id,
-                    name=name,
-                    size=size,
-                    sha256=digest.hexdigest(),
-                    created_at=created_at,
-                    enabled=publish,
-                    folder_id=target_folder,
-                    note=note,
+                staged.append(
+                    StagedUpload(
+                        temp_path=current_temp,
+                        name=name,
+                        folder_parts=folder_parts,
+                        size=size,
+                        sha256=digest.hexdigest(),
+                    )
                 )
-                staged.append((current_temp, record))
                 current_temp = None
 
-            for temp_path, record in staged:
+            folder_paths = {item.folder_parts for item in staged if item.folder_parts}
+            folder_ids = store.ensure_folder_paths(target_folder, folder_paths)
+            created_at = utc_now()
+            records: list[tuple[Path, FileRecord]] = []
+            for item in staged:
+                folder = folder_ids.get(item.folder_parts, target_folder)
+                records.append(
+                    (
+                        item.temp_path,
+                        FileRecord(
+                            id=new_id(),
+                            name=item.name,
+                            size=item.size,
+                            sha256=item.sha256,
+                            created_at=created_at,
+                            enabled=publish,
+                            folder_id=folder,
+                            note=note,
+                        ),
+                    )
+                )
+
+            for temp_path, record in records:
                 store.finalize_upload(temp_path, record.id)
                 published.append(record.id)
-            store.add_records([record for _, record in staged])
-            logger.info("admin uploaded %s file(s), published=%s", len(staged), publish)
-            return RedirectResponse(f"/?ok=uploaded&n={len(staged)}", status_code=303)
+            store.add_records([record for _, record in records])
+            logger.info("admin uploaded %s file(s), published=%s", len(records), publish)
+            return RedirectResponse(f"/?ok=uploaded&n={len(records)}", status_code=303)
+        except InvalidName:
+            cleanup_staged()
+            return RedirectResponse("/?err=upload_invalid", status_code=303)
         except FileTooLarge:
-            if current_temp:
-                _safe_unlink(current_temp)
-            for temp_path, _ in staged:
-                _safe_unlink(temp_path)
-            for file_id in published:
-                _safe_unlink(store.object_path(file_id))
+            cleanup_staged()
             return RedirectResponse("/?err=too_large", status_code=303)
         except (StoreError, OSError):
             logger.exception("upload failed")
-            if current_temp:
-                _safe_unlink(current_temp)
-            for temp_path, _ in staged:
-                _safe_unlink(temp_path)
-            for file_id in published:
-                _safe_unlink(store.object_path(file_id))
+            cleanup_staged()
             return RedirectResponse("/?err=store", status_code=303)
         except Exception:
             logger.exception("unexpected upload failure")
-            if current_temp:
-                _safe_unlink(current_temp)
-            for temp_path, _ in staged:
-                _safe_unlink(temp_path)
-            for file_id in published:
-                _safe_unlink(store.object_path(file_id))
+            cleanup_staged()
             return RedirectResponse("/?err=upload", status_code=303)
         finally:
-            for temp_path, _ in staged:
-                _safe_unlink(temp_path)
+            for item in staged:
+                _safe_unlink(item.temp_path)
             if form is not None:
                 try:
                     await form.close()
@@ -635,6 +683,35 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
         logger.info("admin renamed folder %s (%s)", folder.id, folder.name)
         return RedirectResponse("/?ok=folder_renamed", status_code=303)
 
+    @app.post("/folders/{folder_id}/move")
+    async def move_folder(
+        request: Request,
+        folder_id: str,
+        parent_id: str = Form(default=""),
+        csrf: str = Form(default=""),
+        _: None = Depends(require_admin),
+    ):
+        try:
+            require_csrf(request, csrf)
+        except CsrfError:
+            return admin_error(
+                request,
+                title="Request rejected",
+                message="The form expired. Reload the admin page and try again.",
+                status_code=403,
+            )
+        try:
+            folder = store.move_folder(folder_id, parent_id.strip() or None)
+        except InvalidName:
+            return RedirectResponse("/?err=folder_move_invalid", status_code=303)
+        except NotFound:
+            return RedirectResponse("/?err=folder_missing", status_code=303)
+        except StoreError:
+            logger.exception("could not move folder")
+            return RedirectResponse("/?err=store", status_code=303)
+        logger.info("admin moved folder %s (%s)", folder.id, folder.name)
+        return RedirectResponse("/?ok=folder_moved", status_code=303)
+
     @app.post("/folders/{folder_id}/delete")
     async def delete_folder(
         request: Request,
@@ -694,6 +771,54 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             )
         logger.info("admin updated file %s", record.id)
         return RedirectResponse("/?ok=file_updated", status_code=303)
+
+    @app.post("/files/bulk-move")
+    async def bulk_move_files(
+        request: Request,
+        _: None = Depends(require_admin),
+    ):
+        form = None
+        try:
+            form = await request.form(max_files=0, max_fields=300)
+            try:
+                require_csrf(request, form.get("csrf"))
+            except CsrfError:
+                return admin_error(
+                    request,
+                    title="Request rejected",
+                    message="The form expired. Reload the admin page and try again.",
+                    status_code=403,
+                )
+            file_ids = [
+                value
+                for key, value in form.multi_items()
+                if key == "file_ids" and isinstance(value, str)
+            ]
+            if not file_ids:
+                return RedirectResponse("/?err=files_required", status_code=303)
+            raw_folder = form.get("folder_id")
+            target_folder = (
+                raw_folder.strip() if isinstance(raw_folder, str) else ""
+            ) or None
+            if target_folder is not None:
+                try:
+                    store.get_folder(target_folder)
+                except NotFound:
+                    return RedirectResponse("/?err=folder_missing", status_code=303)
+            try:
+                moved = store.move_files(file_ids, target_folder)
+            except NotFound:
+                return RedirectResponse("/?err=files_missing", status_code=303)
+            except InvalidName:
+                return RedirectResponse("/?err=files_required", status_code=303)
+            logger.info("admin moved %s file(s) to %s", len(moved), target_folder or "root")
+            return RedirectResponse("/?ok=files_moved", status_code=303)
+        finally:
+            if form is not None:
+                try:
+                    await form.close()
+                except Exception:
+                    logger.debug("could not close bulk form", exc_info=True)
 
     @app.post("/files/{file_id}/toggle")
     async def toggle_visibility(

@@ -12,34 +12,47 @@
     return index === 0 ? `${Math.round(size)} B` : `${size.toFixed(1)} ${units[index]}`;
   }
 
-  const input = document.getElementById('file-input');
+  const fileInput = document.getElementById('file-input');
+  const folderInput = document.getElementById('folder-input');
   const dropzone = document.getElementById('dropzone');
   const selection = document.getElementById('file-selection');
   const uploadButton = document.getElementById('upload-button');
   const uploadForm = document.getElementById('upload-form');
 
+  function selectedUploadFiles() {
+    const files = [];
+    for (const input of [fileInput, folderInput]) {
+      if (input && input.files) {
+        files.push(...Array.from(input.files));
+      }
+    }
+    return files;
+  }
+
   function renderSelection() {
-    if (!input || !selection) return;
-    const files = Array.from(input.files || []);
-    selection.replaceChildren();
-    selection.hidden = files.length === 0;
-    for (const file of files) {
-      const chip = document.createElement('span');
-      chip.className = 'selected-file';
-      chip.textContent = `${file.name} · ${formatBytes(file.size)}`;
-      chip.title = `${file.name} (${formatBytes(file.size)})`;
-      selection.appendChild(chip);
+    const files = selectedUploadFiles();
+    if (selection) {
+      selection.replaceChildren();
+      selection.hidden = files.length === 0;
+      for (const file of files) {
+        const label = file.webkitRelativePath || file.name;
+        const chip = document.createElement('span');
+        chip.className = 'selected-file';
+        chip.textContent = `${label} · ${formatBytes(file.size)}`;
+        chip.title = `${label} (${formatBytes(file.size)})`;
+        selection.appendChild(chip);
+      }
     }
     if (uploadButton) {
       uploadButton.disabled = files.length === 0;
     }
   }
 
-  if (input) {
-    input.addEventListener('change', renderSelection);
+  for (const input of [fileInput, folderInput]) {
+    if (input) input.addEventListener('change', renderSelection);
   }
 
-  if (dropzone && input) {
+  if (dropzone && fileInput) {
     const activate = (event) => {
       event.preventDefault();
       dropzone.classList.add('dragover');
@@ -55,10 +68,10 @@
       deactivate(event);
       if (!event.dataTransfer || !event.dataTransfer.files.length) return;
       try {
-        input.files = event.dataTransfer.files;
+        fileInput.files = event.dataTransfer.files;
         renderSelection();
       } catch (error) {
-        // Some browsers refuse programmatic file assignment; the file picker
+        // Some browsers refuse programmatic file assignment; the picker
         // remains available.
       }
     });
@@ -69,6 +82,39 @@
       uploadButton.disabled = true;
       uploadButton.textContent = 'Uploading…';
     });
+  }
+
+  const bulkForm = document.getElementById('bulk-move-form');
+  const fileChecks = Array.from(document.querySelectorAll('.file-select'));
+  const selectAll = document.getElementById('select-all-files');
+  const selectionCount = document.getElementById('selection-count');
+
+  function updateSelectionCount() {
+    const count = fileChecks.filter((checkbox) => checkbox.checked).length;
+    if (selectionCount) selectionCount.textContent = `${count} selected`;
+    if (selectAll) {
+      selectAll.checked = count > 0 && count === fileChecks.length;
+      selectAll.indeterminate = count > 0 && count < fileChecks.length;
+    }
+  }
+
+  if (selectAll) {
+    selectAll.addEventListener('change', () => {
+      for (const checkbox of fileChecks) checkbox.checked = selectAll.checked;
+      updateSelectionCount();
+    });
+  }
+  for (const checkbox of fileChecks) {
+    checkbox.addEventListener('change', updateSelectionCount);
+  }
+  if (bulkForm) {
+    bulkForm.addEventListener('submit', (event) => {
+      if (!fileChecks.some((checkbox) => checkbox.checked)) {
+        event.preventDefault();
+        window.alert('Select at least one file to move.');
+      }
+    });
+    updateSelectionCount();
   }
 
   const toggleBoxes = document.querySelectorAll('.toggle-form input[type="checkbox"]');

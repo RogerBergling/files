@@ -70,17 +70,25 @@
 
   <form id="upload-form" method="post" action="/upload" enctype="multipart/form-data">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label class="dropzone" id="dropzone" for="file-input">
-      <span class="dropzone-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-upload"></use></svg></span>
-      <strong>Drop files here or browse</strong>
-      <span class="dropzone-hint">Up to {{ max_files }} files · {{ max_upload_human }} total per upload</span>
-      <input class="sr-only" id="file-input" type="file" name="files" multiple required>
-    </label>
+    <div class="upload-drop-grid">
+      <label class="dropzone" id="dropzone" for="file-input">
+        <span class="dropzone-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-upload"></use></svg></span>
+        <strong>Drop files here or browse</strong>
+        <span class="dropzone-hint">Up to {{ max_files }} files · {{ max_upload_human }} total per upload</span>
+        <input class="sr-only" id="file-input" type="file" name="files" multiple>
+      </label>
+      <label class="dropzone dropzone-folder" for="folder-input">
+        <span class="dropzone-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+        <strong>Upload a directory</strong>
+        <span class="dropzone-hint">The selected directory and its subfolders are recreated under the target</span>
+        <input class="sr-only" id="folder-input" type="file" name="directory" webkitdirectory multiple>
+      </label>
+    </div>
     <div class="file-selection" id="file-selection" hidden></div>
 
     <div class="upload-fields">
       <div class="field">
-        <label for="upload-folder">Target folder</label>
+        <label for="upload-folder">Target folder <span class="label-optional">upload root</span></label>
         {{ folder_select("folder_id", "upload-folder", "") }}
       </div>
       <div class="field">
@@ -147,6 +155,19 @@
           <button class="button btn-small" type="submit">Save</button>
         </form>
       </details>
+      <details class="inline-editor">
+        <summary>Move</summary>
+        <form method="post" action="/folders/{{ item.folder.id }}/move">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <select name="parent_id" aria-label="New parent for {{ item.folder.name }}">
+            <option value="" {% if item.folder.parent_id is none %}selected{% endif %}>Root</option>
+            {% for folder, depth, label in item.move_tree %}
+            <option value="{{ folder.id }}" {% if item.folder.parent_id == folder.id %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+          <button class="button btn-small" type="submit">Move</button>
+        </form>
+      </details>
       <form class="delete-form" method="post" action="/folders/{{ item.folder.id }}/delete" data-confirm="Delete folder {{ item.label }}? It must be empty.">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="btn-danger btn-small" type="submit">
@@ -172,12 +193,31 @@
   </div>
 
   {% if files %}
+  <form id="bulk-move-form" class="bulk-bar" method="post" action="/files/bulk-move">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="checkbox-row bulk-select-all">
+      <input type="checkbox" id="select-all-files">
+      <span>Select all</span>
+    </label>
+    <span class="bulk-count" id="selection-count">0 selected</span>
+    <div class="bulk-destination">
+      <label class="sr-only" for="bulk-folder">Move selected files to</label>
+      {{ folder_select("folder_id", "bulk-folder", "") }}
+    </div>
+    <button type="submit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
+      Move selected
+    </button>
+  </form>
   <div class="admin-list">
     {% for f in files %}
     <article class="file-card admin-file {{ '' if f.enabled else 'is-disabled' }}">
       <span class="file-badge" aria-hidden="true">{{ f.name|fileext }}</span>
       <div class="file-main">
-        <h3 class="filename">{{ f.name }}</h3>
+        <div class="filename-line">
+          <input class="file-select" type="checkbox" name="file_ids" value="{{ f.id }}" form="bulk-move-form" aria-label="Select {{ f.name }}">
+          <h3 class="filename">{{ f.name }}</h3>
+        </div>
         <p class="file-meta">
           <span class="path-chip">{{ folder_labels.get(f.folder_id, "Root") }}</span>
           <span>{{ f.size|filesize }}</span>

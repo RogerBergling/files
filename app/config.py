@@ -16,14 +16,14 @@ from urllib.parse import urlparse
 from app.passwords import hash_password, validate_password_hash
 
 APP_NAME = "Files"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 APP_TAGLINE = "Read-only downloads"
 
 DEFAULT_THEME = "dark"
 DEFAULT_DATA_DIR = Path("/data")
 DEFAULT_PUBLIC_BASE_URL = "https://files.bergling.net"
 DEFAULT_MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB per request
-DEFAULT_MAX_FILES = 20
+DEFAULT_MAX_FILES = 200
 DEFAULT_SESSION_HOURS = 12
 DEFAULT_PRIVATE_NETWORKS = (
     "127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"

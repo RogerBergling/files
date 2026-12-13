@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-12-13
+
+- Upload a whole directory from the admin form. Subfolders are recreated under
+  the selected target folder, with path validation and a 16-level depth limit.
+- Multiple files and directory files can be uploaded in one request.
+- Bulk-select files in the admin library and move them to any folder.
+- Move folders to a new parent from the folder list, with cycle and
+  duplicate-sibling protection.
+- Raise the default per-request file count to 200 for directory imports.
+- Add directory/bulk/move controls to the tests and refresh the screenshots.
+
 ## 0.1.0 — 2026-12-13
 
 Initial release. MIT licensed.

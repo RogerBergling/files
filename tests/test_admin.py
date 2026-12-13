@@ -278,6 +278,187 @@ def test_nested_folders_upload_note_and_public_navigation(
         assert invalid.status_code == 404
 
 
+def test_directory_upload_preserves_tree(
+    logged_in_admin: TestClient,
+    admin_csrf: str,
+    data_dir: Path,
+    public_settings: PublicSettings,
+):
+    created = logged_in_admin.post(
+        "/folders",
+        data={"csrf": admin_csrf, "name": "Incoming", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    target = FileStore(data_dir).all_folders()[0]
+
+    token = csrf_from(logged_in_admin.get("/").text)
+    response = logged_in_admin.post(
+        "/upload",
+        data={
+            "csrf": token,
+            "publish": "1",
+            "folder_id": target.id,
+            "note": "Imported from a directory.",
+        },
+        files=[
+            ("directory", ("Bundle/Windows/tool.exe", b"tool", "application/octet-stream")),
+            ("directory", ("Bundle/Windows/readme.txt", b"readme", "text/plain")),
+            ("files", ("loose.txt", b"loose", "text/plain")),
+        ],
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/?ok=uploaded")
+
+    store = FileStore(data_dir)
+    folders = {folder.name: folder for folder in store.all_folders()}
+    assert {"Incoming", "Bundle", "Windows"} <= set(folders)
+    assert folders["Bundle"].parent_id == target.id
+    assert folders["Windows"].parent_id == folders["Bundle"].id
+    records = {record.name: record for record in store.all_files()}
+    assert records["tool.exe"].folder_id == folders["Windows"].id
+    assert records["readme.txt"].folder_id == folders["Windows"].id
+    assert records["loose.txt"].folder_id == target.id
+    assert records["tool.exe"].note == "Imported from a directory."
+
+    with TestClient(create_public_app(public_settings)) as public:
+        incoming = public.get(f"/folder/{target.id}")
+        assert "Bundle" in incoming.text
+        windows = public.get(f"/folder/{folders['Windows'].id}")
+        assert "tool.exe" in windows.text
+        assert "Imported from a directory." in windows.text
+
+
+def test_directory_upload_rejects_unsafe_path(
+    logged_in_admin: TestClient, admin_csrf: str, data_dir: Path
+):
+    token = csrf_from(logged_in_admin.get("/").text)
+    response = logged_in_admin.post(
+        "/upload",
+        data={"csrf": token, "publish": "1"},
+        files=[("directory", ("../escape.txt", b"escape", "text/plain"))],
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/?err=upload_invalid"
+    assert FileStore(data_dir).all_files() == ()
+
+
+def test_bulk_move_selected_files(
+    logged_in_admin: TestClient,
+    admin_csrf: str,
+    data_dir: Path,
+    public_settings: PublicSettings,
+):
+    token = csrf_from(logged_in_admin.get("/").text)
+    response = logged_in_admin.post(
+        "/upload",
+        data={"csrf": token, "publish": "1", "note": "Bulk move"},
+        files=[
+            ("files", ("one.txt", b"one", "text/plain")),
+            ("files", ("two.txt", b"two", "text/plain")),
+        ],
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    folder = logged_in_admin.post(
+        "/folders",
+        data={"csrf": csrf_from(logged_in_admin.get("/").text), "name": "Bulk target", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert folder.status_code == 303
+    target = FileStore(data_dir).all_folders()[0]
+    ids = [record.id for record in FileStore(data_dir).all_files()]
+
+    moved = logged_in_admin.post(
+        "/files/bulk-move",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "folder_id": target.id,
+            "file_ids": ids,
+        },
+        follow_redirects=False,
+    )
+    assert moved.status_code == 303
+    assert moved.headers["location"] == "/?ok=files_moved"
+    assert all(record.folder_id == target.id for record in FileStore(data_dir).all_files())
+
+    with TestClient(create_public_app(public_settings)) as public:
+        page = public.get(f"/folder/{target.id}")
+        assert "one.txt" in page.text
+        assert "two.txt" in page.text
+
+
+def test_bulk_move_requires_a_selection(logged_in_admin: TestClient, admin_csrf: str):
+    response = logged_in_admin.post(
+        "/files/bulk-move",
+        data={"csrf": admin_csrf},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    assert response.headers["location"] == "/?err=files_required"
+
+
+def test_folder_move_and_cycle_rejection(
+    logged_in_admin: TestClient, admin_csrf: str, data_dir: Path
+):
+    token = csrf_from(logged_in_admin.get("/").text)
+    a = logged_in_admin.post(
+        "/folders", data={"csrf": token, "name": "A", "parent_id": ""}, follow_redirects=False
+    )
+    b = logged_in_admin.post(
+        "/folders",
+        data={"csrf": csrf_from(logged_in_admin.get("/").text), "name": "B", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert a.status_code == 303 and b.status_code == 303
+    folders = {folder.name: folder for folder in FileStore(data_dir).all_folders()}
+    c = logged_in_admin.post(
+        "/folders",
+        data={
+            "csrf": csrf_from(logged_in_admin.get("/").text),
+            "name": "C",
+            "parent_id": folders["A"].id,
+        },
+        follow_redirects=False,
+    )
+    assert c.status_code == 303
+    c_folder = next(folder for folder in FileStore(data_dir).all_folders() if folder.name == "C")
+
+    moved = logged_in_admin.post(
+        f"/folders/{c_folder.id}/move",
+        data={"csrf": csrf_from(logged_in_admin.get("/").text), "parent_id": folders["B"].id},
+        follow_redirects=False,
+    )
+    assert moved.status_code == 303
+    assert moved.headers["location"] == "/?ok=folder_moved"
+    assert FileStore(data_dir).get_folder(c_folder.id).parent_id == folders["B"].id
+
+    blocked = logged_in_admin.post(
+        f"/folders/{folders['B'].id}/move",
+        data={"csrf": csrf_from(logged_in_admin.get("/").text), "parent_id": c_folder.id},
+        follow_redirects=False,
+    )
+    assert blocked.status_code == 303
+    assert blocked.headers["location"] == "/?err=folder_move_invalid"
+
+
+def test_admin_renders_directory_and_bulk_controls(
+    logged_in_admin: TestClient, admin_csrf: str
+):
+    upload(
+        logged_in_admin,
+        admin_csrf,
+        [("files", ("rendered.txt", b"x", "text/plain"))],
+    )
+    page = logged_in_admin.get("/")
+    assert "Upload a directory" in page.text
+    assert "webkitdirectory" in page.text
+    assert 'id="bulk-move-form"' in page.text
+    assert "Move selected" in page.text
+
+
 def test_file_note_edit_and_move(
     logged_in_admin: TestClient,
     admin_csrf: str,

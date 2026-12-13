@@ -1,6 +1,6 @@
 # Files
 
-**Project facts:** version **0.1.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 48 tests · two-service Docker deployment · multi-arch GHCR image.
+**Project facts:** version **0.2.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 57 tests · two-service Docker deployment · multi-arch GHCR image.
 
 A deliberately small file shelf: a public page where anyone can download what
 the operator has published, and a separate administration interface for
@@ -17,11 +17,15 @@ routed by the public HAProxy frontend.
   names, sizes and public notes. `GET /folder/{id}` browses a nested folder;
   `GET /f/{id}` streams a file as an attachment.
 - **Admin** is a second ASGI application on a second port. It has a password
-  login, CSRF-protected forms, a multi-file upload form, a nested folder tree
-  (create, rename, delete empty folders), per-file notes, a per-file
-  public/disabled switch, delete, and an operator download link.
-- **Folders** are arbitrary-depth display metadata. The upload form targets a
-  folder; files can be moved and annotated later from the admin row.
+  login, CSRF-protected forms, a multi-file and whole-directory upload form, a
+  nested folder tree (create, rename, move, delete empty folders), per-file
+  notes, bulk file moves, a per-file public/disabled switch, delete, and an
+  operator download link.
+- **Folders** are display metadata. The upload form targets a folder; a
+  directory upload recreates the selected directory and its subfolders under
+  that target. Files can be moved individually or in bulk, and folders can be
+  moved to a new parent. Folder moves are cycle-checked and reject duplicate
+  sibling names.
 - **Notes** are plain-text public metadata, capped at 500 characters, shown
   under the filename on both the public page and the admin console.
 - **Disabled** means hidden and undownloadable: the file disappears from the
@@ -178,7 +182,7 @@ The admin is **not** reachable through HAProxy. It is bound to
 | `ADMIN_LOGIN_MAX_ATTEMPTS` | `5` | Failed attempts per IP inside the window. |
 | `ADMIN_LOGIN_WINDOW_SECONDS` | `900` | Failed-login window. |
 | `MAX_UPLOAD_BYTES` | `2147483648` | Total file bytes accepted per upload request (2 GiB). |
-| `MAX_FILES_PER_UPLOAD` | `20` | Files per request. |
+| `MAX_FILES_PER_UPLOAD` | `200` | Files per request, including directory imports. |
 
 Every secret also supports a `_FILE` variant (`ADMIN_PASSWORD_FILE`,
 `ADMIN_PASSWORD_HASH_FILE`, `ADMIN_SESSION_SECRET_FILE`) for Docker secrets or
@@ -305,7 +309,7 @@ Release procedure:
 
 1. Bump `APP_VERSION` in `app/config.py` and `__version__` in `app/__init__.py`.
 2. Commit and push `main`.
-3. Tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
+3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 4. Watch the workflow with `gh run watch` or the Actions tab.
 
 If the package exists and the push is denied, open the package settings on
@@ -322,7 +326,7 @@ echo "$CR_PAT" | docker login ghcr.io -u RogerBergling --password-stdin
 Pin a digest on production hosts rather than running `latest` blindly:
 
 ```bash
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.1.0
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.2.0
 # set FILES_IMAGE=ghcr.io/rogerbergling/files@sha256:... in .env
 ```
 
@@ -341,8 +345,10 @@ docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v
 | Admin | POST | `/upload` | Multi-file upload into a folder |
 | Admin | POST | `/folders` | Create a folder |
 | Admin | POST | `/folders/{id}/rename` | Rename a folder |
+| Admin | POST | `/folders/{id}/move` | Move a folder to a new parent |
 | Admin | POST | `/folders/{id}/delete` | Delete an empty folder |
 | Admin | POST | `/files/{id}/edit` | Change a file's note and folder |
+| Admin | POST | `/files/bulk-move` | Move many selected files |
 | Admin | POST | `/files/{id}/toggle` | Enable/disable public access |
 | Admin | POST | `/files/{id}/delete` | Delete metadata and bytes |
 | Admin | GET | `/f/{id}` | Operator download (works when disabled) |
@@ -364,7 +370,7 @@ app/
   web.py            templates, security headers, origin checks, middleware
   templates/        Jinja2 templates (no inline scripts or styles)
   static/           CSS, small vanilla JS, favicon
-tests/              48 pytest tests
+tests/              57 pytest tests
 deploy/             HAProxy example
 docs/               icon assets and screenshots
 ```
@@ -382,6 +388,8 @@ docs/               icon assets and screenshots
 - Disabling a file does not erase it or invalidate copies already downloaded.
 - Folder names and notes are public metadata. The folder tree is display-only;
   it is not a filesystem path and cannot be used for path traversal.
+- Directory upload recreates folders from file paths only; empty directories are
+  not represented. Directory imports are limited to 16 nested levels.
 
 See [SECURITY.md](SECURITY.md) for the full threat model and reporting process.
 
