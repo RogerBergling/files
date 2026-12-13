@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Sign in — {{ app_name }} Admin{% endblock %}
+{% block content %}
+<section class="auth-wrap auth-wrap-narrow">
+  <div class="auth-panel panel">
+    <span class="auth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-lock"></use></svg></span>
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Restricted area</p>
+    <h1>Administrator sign-in</h1>
+    <p class="auth-lede">
+      This console can upload, disable and delete files. It is bound to the
+      local network and is not published through HAProxy.
+    </p>
+
+    {% if error %}
+    <div class="error" role="alert">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <span>{{ error }}</span>
+    </div>
+    {% endif %}
+
+    <form class="login-form" method="post" action="/login" autocomplete="on">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field">
+        <label for="admin-password">Admin password</label>
+        <input id="admin-password" type="password" name="password" autocomplete="current-password" maxlength="1024" required autofocus>
+      </div>
+      <button type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"></use></svg>
+        Sign in
+      </button>
+    </form>
+
+    <div class="auth-foot">
+      <span class="status-live"><span class="env-dot" aria-hidden="true"></span>LAN only</span>
+      <span class="small muted">Sessions expire automatically.</span>
+    </div>
+  </div>
+
+  <aside class="auth-aside">
+    <p class="eyebrow">Operator notes</p>
+    <h2>Two doors, one shelf.</h2>
+    <ul class="mini-list">
+      <li><span class="mini-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-server"></use></svg></span><span>The public site is a separate, read-only app. It cannot upload or delete.</span></li>
+      <li><span class="mini-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"></use></svg></span><span>The admin port is bound to a LAN address and checked again inside the app.</span></li>
+      <li><span class="mini-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"></use></svg></span><span>Disabled files disappear from the public list and their links stop working.</span></li>
+    </ul>
+  </aside>
+</section>
+{% endblock %}

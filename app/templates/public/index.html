@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% block title %}{{ current_folder.name if current_folder else app_name }} — Downloads{% endblock %}
+{% block content %}
+{% if breadcrumbs %}
+<nav class="breadcrumbs" aria-label="Breadcrumb">
+  <a href="/">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
+    All files
+  </a>
+  {% for crumb in breadcrumbs %}
+  <span class="crumb-sep" aria-hidden="true">/</span>
+  {% if loop.last %}
+  <span class="crumb-current" aria-current="page">{{ crumb.name }}</span>
+  {% else %}
+  <a href="/folder/{{ crumb.id }}">{{ crumb.name }}</a>
+  {% endif %}
+  {% endfor %}
+</nav>
+{% endif %}
+
+<section class="hero {% if current_folder %}hero-compact{% endif %}">
+  <div class="hero-copy">
+    {% if current_folder %}
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Folder</p>
+    <h1>{{ current_folder.name }}</h1>
+    <p class="hero-lede">
+      Browse the files and subfolders in this folder. Downloads are read-only,
+      and every file is served as an attachment.
+    </p>
+    {% else %}
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Public downloads</p>
+    <h1>Files, ready<br><span class="accent">when you need them.</span></h1>
+    <p class="hero-lede">
+      A simple, read-only shelf. Pick a file and download it — no account,
+      no tracking, no third-party requests.
+    </p>
+    {% endif %}
+    <div class="hero-chips">
+      <span class="chip"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"></use></svg>Download only</span>
+      <span class="chip"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-shield"></use></svg>Admin stays local</span>
+      {% if current_folder %}
+      <span class="chip"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>Organised folder</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <aside class="hero-panel" aria-label="Shelf summary">
+    <div class="hero-panel-top">
+      <span class="panel-kicker">{{ "Folder status" if current_folder else "Shelf status" }}</span>
+      <span class="status-live"><span class="env-dot" aria-hidden="true"></span>Live</span>
+    </div>
+    <div class="hero-stat">
+      <strong>{{ total_count }}</strong>
+      <span>{{ "file" if total_count == 1 else "files" }} available</span>
+    </div>
+    <dl class="hero-meta">
+      <div><dt>Total size</dt><dd>{{ total_bytes|filesize }}</dd></div>
+      <div><dt>{{ "Subfolders" if current_folder else "Top-level folders" }}</dt><dd>{{ folder_count }}</dd></div>
+      <div><dt>Last upload</dt><dd>{% if latest %}{{ latest|datefmt }}{% else %}—{% endif %}</dd></div>
+    </dl>
+  </aside>
+</section>
+
+{% if total_count or folders or query %}
+<section class="toolbar" aria-label="Filter files">
+  <form class="search-form" method="get" action="{{ current_path }}" role="search">
+    <label class="sr-only" for="file-search">Filter files and folders</label>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"></use></svg>
+    <input id="file-search" type="search" name="q" value="{{ query }}" placeholder="Filter by name or note…" autocomplete="off">
+    {% if query %}<a class="button btn-ghost btn-small" href="{{ current_path }}">Clear</a>{% endif %}
+  </form>
+  <p class="toolbar-count" id="filter-count" aria-live="polite">{{ folders|length + files|length }} shown</p>
+</section>
+{% endif %}
+
+{% if folders %}
+<section class="folder-section" aria-labelledby="folders-title">
+  <div class="section-head section-head-tight">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Folders</p>
+      <h2 id="folders-title">Browse the structure</h2>
+    </div>
+    <p class="section-note">{{ folders|length }} {{ "folder" if folders|length == 1 else "folders" }} at this level</p>
+  </div>
+  <div class="folder-grid">
+    {% for summary in folders %}
+    <a class="folder-card" href="/folder/{{ summary.folder.id }}" data-name="{{ summary.folder.name|lower }}">
+      <span class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+      <span class="folder-copy">
+        <strong>{{ summary.folder.name }}</strong>
+        <span>
+          {{ summary.file_count }} {{ "file" if summary.file_count == 1 else "files" }}
+          <span class="meta-dot" aria-hidden="true">·</span>
+          {{ summary.total_bytes|filesize }}
+          {% if summary.child_count %}
+          <span class="meta-dot" aria-hidden="true">·</span>
+          {{ summary.child_count }} {{ "subfolder" if summary.child_count == 1 else "subfolders" }}
+          {% endif %}
+        </span>
+      </span>
+      <svg class="folder-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-external"></use></svg>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+{% if files %}
+<section class="file-section" aria-labelledby="files-title">
+  <div class="section-head section-head-tight">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Files</p>
+      <h2 id="files-title">{{ "Downloads" if current_folder else "Latest uploads" }}</h2>
+    </div>
+    <p class="section-note">{{ files|length }} {{ "file" if files|length == 1 else "files" }} in this view</p>
+  </div>
+  <div class="file-list" id="file-list">
+    {% for f in files %}
+    <article class="file-card file-row" data-name="{{ (f.name ~ ' ' ~ f.note)|lower }}">
+      <span class="file-badge" aria-hidden="true">{{ f.name|fileext }}</span>
+      <div class="file-main">
+        <h3 class="filename">{{ f.name }}</h3>
+        <p class="file-meta">
+          <span>{{ f.size|filesize }}</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span>{{ f.created_at|datefmt }}</span>
+        </p>
+        {% if f.note %}<p class="file-note">{{ f.note }}</p>{% endif %}
+      </div>
+      <div class="file-actions">
+        <a class="button" href="/f/{{ f.id }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"></use></svg>
+          Download
+        </a>
+        <button class="btn-ghost btn-small copy-btn" type="button" data-link="/f/{{ f.id }}" title="Copy download link">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy"></use></svg>
+          <span>Copy link</span>
+        </button>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<p class="empty-state" id="no-matches" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search"></use></svg>
+  No files or folders match that filter.
+</p>
+
+{% if not files and not folders %}
+<div class="empty-state panel">
+  <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+  {% if query %}
+  <h2>Nothing matches “{{ query }}”</h2>
+  <p>Try a shorter search, or <a href="{{ current_path }}">show everything here</a>.</p>
+  {% elif current_folder %}
+  <h2>This folder is empty</h2>
+  <p>Files published into this folder will appear here. <a href="/">Go back to all files</a>.</p>
+  {% else %}
+  <h2>The shelf is empty</h2>
+  <p>Files uploaded by the operator will appear here. Check back soon.</p>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/public.js?v={{ app_version }}"></script>
+{% endblock %}

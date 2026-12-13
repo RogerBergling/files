@@ -1,0 +1,131 @@
+services:
+  # Internet-facing side: GET only, /data mounted read-only, never receives
+  # the admin password or session secret.
+  files-public:
+    image: ${FILES_IMAGE:-ghcr.io/rogerbergling/files:latest}
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "1000:1000"
+    command:
+      - uvicorn
+      - app.serve_public:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --workers
+      - "1"
+      - --proxy-headers
+      - --forwarded-allow-ips
+      - "${FORWARDED_ALLOW_IPS:-127.0.0.1}"
+      - --no-server-header
+    ports:
+      # Loopback only. HAProxy on this host connects here. Docker-published
+      # ports bypass host firewalls such as ufw, so never publish 0.0.0.0.
+      - "${PUBLIC_BIND_IP:-127.0.0.1}:${PUBLIC_PORT:-8000}:8000"
+    networks:
+      - files_public_net
+    volumes:
+      - files_data:/data:ro
+    environment:
+      - APP_THEME=${APP_THEME:-dark}
+      - DATA_DIR=/data
+      - "PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://files.bergling.net}"
+      - "TRUSTED_HOSTS=${TRUSTED_HOSTS:-}"
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Local-network side: authentication, upload, disable/delete. Bound to the
+  # admin IP below, never routed by HAProxy. The same /data volume is mounted
+  # read-write here and read-only in the public service above.
+  files-admin:
+    image: ${FILES_IMAGE:-ghcr.io/rogerbergling/files:latest}
+    build: .
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "1000:1000"
+    command:
+      - uvicorn
+      - app.serve_admin:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8001"
+      - --workers
+      - "1"
+      - --no-server-header
+    ports:
+      # Default is this machine only. Set ADMIN_BIND_IP to the host's LAN
+      # address for access from another local machine. Never use 0.0.0.0.
+      - "${ADMIN_BIND_IP:-127.0.0.1}:${ADMIN_PORT:-8081}:8001"
+    networks:
+      - files_admin_net
+    volumes:
+      - files_data:/data
+    environment:
+      - APP_THEME=${APP_THEME:-dark}
+      - DATA_DIR=/data
+      # Starlette spools multipart uploads above 1 MiB to the system temp
+      # directory. Put that on the data volume, not a small tmpfs, so a 2 GiB
+      # upload does not exhaust RAM or fail with ENOSPC.
+      - TMPDIR=/data/tmp
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:-}
+      - ADMIN_SESSION_SECRET=${ADMIN_SESSION_SECRET:-}
+      - "ADMIN_TRUSTED_HOSTS=${ADMIN_TRUSTED_HOSTS:-localhost,127.0.0.1}"
+      - "ADMIN_BASE_URL=${ADMIN_BASE_URL:-}"
+      - ADMIN_HTTPS=${ADMIN_HTTPS:-0}
+      - "ADMIN_ALLOWED_NETWORKS=${ADMIN_ALLOWED_NETWORKS:-127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}"
+      - ADMIN_SESSION_HOURS=${ADMIN_SESSION_HOURS:-12}
+      - ADMIN_LOGIN_MAX_ATTEMPTS=${ADMIN_LOGIN_MAX_ATTEMPTS:-5}
+      - ADMIN_LOGIN_WINDOW_SECONDS=${ADMIN_LOGIN_WINDOW_SECONDS:-900}
+      - MAX_UPLOAD_BYTES=${MAX_UPLOAD_BYTES:-2147483648}
+      - MAX_FILES_PER_UPLOAD=${MAX_FILES_PER_UPLOAD:-20}
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/healthz', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 200
+    mem_limit: 512m
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  files_data:
+
+networks:
+  # Separate bridges: a compromised public container cannot reach the admin
+  # service by container name. Host-published ports are unaffected.
+  files_public_net:
+  files_admin_net:

@@ -1,0 +1,58 @@
+# Example HAProxy frontend for Files.
+#
+# Only the public application is proxied. The admin service listens on a
+# separate port bound to the LAN address and must NOT be added here.
+#
+# Replace the bind line, certificate path, hostname and server address with
+# your own values. HAProxy terminates TLS; the app sees plain HTTP on the
+# loopback/Docker bridge.
+
+global
+    log /dev/log local0
+    maxconn 2048
+    tune.ssl.default-dh-param 2048
+
+defaults
+    log global
+    mode http
+    option httplog
+    option dontlognull
+    # Large downloads need a generous server timeout.
+    timeout connect 5s
+    timeout client 5m
+    timeout server 5m
+    timeout tunnel 1h
+
+frontend files_https
+    bind *:443 ssl crt /etc/haproxy/certs/files.bergling.net.pem alpn h2,http/1.1
+    mode http
+
+    # Defense in depth: the public app has no admin routes, and these paths
+    # are denied here as well. The admin port is never proxied. Note that
+    # /folder (singular) is a public route; /folders (plural) is admin-only.
+    http-request deny if { path_beg /admin /login /upload /logout /files /folders }
+
+    http-request set-header X-Forwarded-Proto https
+    http-request set-header X-Forwarded-Port 443
+    option forwardfor
+
+    # The app also sets HSTS when PUBLIC_BASE_URL is https; set-header avoids
+    # duplicate values when both layers are active.
+    http-response set-header Strict-Transport-Security "max-age=31536000"
+    http-response set-header X-Content-Type-Options "nosniff"
+
+    default_backend files_public
+
+backend files_public
+    mode http
+    option httpchk
+    # An explicit Host is required by the app's TrustedHost middleware; a
+    # health check with no Host header would otherwise receive 400.
+    http-check send meth GET uri /healthz ver HTTP/1.1 hdr Host files.bergling.net
+    http-check expect status 200
+    server files_public 127.0.0.1:8000 check inter 30s fall 3 rise 2
+
+# Optional HTTP-to-HTTPS redirect. Add this only if port 80 is free.
+# frontend files_http
+#     bind *:80
+#     http-request redirect scheme https code 301 unless { ssl_fc }

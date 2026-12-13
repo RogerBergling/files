@@ -1,0 +1,19 @@
+# Changelog
+
+## 0.1.0 — 2026-12-13
+
+Initial release. MIT licensed.
+
+- Public, GET-only download shelf with nested folder browsing, search,
+  per-file notes, copy-link and light/dark theme toggle.
+- Separate local-network admin app with password login, CSRF protection,
+  per-IP login throttling, nested folder creation/rename/delete, multi-file
+  upload into a chosen folder, per-file note editing and moving, enable/disable
+  and delete.
+- Read-only public data mount; admin-only writes.
+- Versioned, atomic JSON index and random-id object storage with streaming size
+  limits and v1 index migration.
+- Hardened browser headers and attachment-only downloads.
+- Docker/Compose deployment, HAProxy example, .env template, GHCR multi-arch
+  release workflow, CI tests, lint, dependency audit and secret scan.
+- Original Files icon set and favicon.

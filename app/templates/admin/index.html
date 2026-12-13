@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block title %}{{ app_name }} Admin{% endblock %}
+{% block page_class %}page-wide{% endblock %}
+
+{% macro folder_select(field_name, field_id, selected) %}
+<select id="{{ field_id }}" name="{{ field_name }}">
+  <option value="">Root (no folder)</option>
+  {% for folder, depth, label in folder_tree %}
+  <option value="{{ folder.id }}" {% if selected == folder.id %}selected{% endif %}>{{ label }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+{% block content %}
+<section class="hero hero-compact hero-admin">
+  <div class="hero-copy">
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Operator console</p>
+    <h1>Files under control.</h1>
+    <p class="hero-lede">
+      Build a folder tree, upload files into it, and add a short note so the
+      public knows what each file is for. Changes are visible immediately.
+    </p>
+  </div>
+  <div class="stats-grid" aria-label="Store summary">
+    <div class="stat-card">
+      <span class="stat-label">All files</span>
+      <strong>{{ stats.count }}</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Public</span>
+      <strong class="ok-text">{{ stats.enabled }}</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Disabled</span>
+      <strong class="{{ 'warn-text' if stats.disabled else '' }}">{{ stats.disabled }}</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Folders</span>
+      <strong>{{ stats.folders }}</strong>
+    </div>
+    <div class="stat-card">
+      <span class="stat-label">Disk free</span>
+      <strong class="stat-value-small">{{ stats.free_bytes|filesize }}</strong>
+    </div>
+  </div>
+</section>
+
+{% if notice %}
+<div class="callout ok" role="status">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check"></use></svg>
+  <span>{{ notice }}</span>
+</div>
+{% endif %}
+{% if error %}
+<div class="error" role="alert">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warning"></use></svg>
+  <span>{{ error }}</span>
+</div>
+{% endif %}
+
+<section class="panel upload-panel" aria-labelledby="upload-title">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Upload</p>
+      <h2 id="upload-title">Add files to the shelf</h2>
+      <p class="panel-sub">The original filename is preserved. Every upload gets a random internal id.</p>
+    </div>
+    <span class="pill">{{ max_upload_human }} / request</span>
+  </div>
+
+  <form id="upload-form" method="post" action="/upload" enctype="multipart/form-data">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label class="dropzone" id="dropzone" for="file-input">
+      <span class="dropzone-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-upload"></use></svg></span>
+      <strong>Drop files here or browse</strong>
+      <span class="dropzone-hint">Up to {{ max_files }} files · {{ max_upload_human }} total per upload</span>
+      <input class="sr-only" id="file-input" type="file" name="files" multiple required>
+    </label>
+    <div class="file-selection" id="file-selection" hidden></div>
+
+    <div class="upload-fields">
+      <div class="field">
+        <label for="upload-folder">Target folder</label>
+        {{ folder_select("folder_id", "upload-folder", "") }}
+      </div>
+      <div class="field">
+        <label for="upload-note">Default note <span class="label-optional">optional</span></label>
+        <input id="upload-note" type="text" name="note" maxlength="500" placeholder="For example: support tool for Windows">
+        <span class="field-hint">Applied to each file in this upload. You can edit notes per file afterwards.</span>
+      </div>
+    </div>
+
+    <div class="upload-actions">
+      <label class="checkbox-row">
+        <input type="checkbox" name="publish" value="1" checked>
+        <span>Publish immediately</span>
+      </label>
+      <button id="upload-button" type="submit">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-upload"></use></svg>
+        Upload files
+      </button>
+    </div>
+  </form>
+</section>
+
+<section class="panel folder-panel" aria-labelledby="folders-admin-title">
+  <div class="panel-head">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Structure</p>
+      <h2 id="folders-admin-title">Folders</h2>
+      <p class="panel-sub">Create a tree such as “Remote support / Windows”. A folder can only be deleted when it is empty.</p>
+    </div>
+    <span class="pill">{{ stats.folders }} total</span>
+  </div>
+
+  <form class="folder-create-form" method="post" action="/folders">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <div class="field">
+      <label for="new-folder-name">New folder name</label>
+      <input id="new-folder-name" type="text" name="name" maxlength="80" placeholder="e.g. Remote support" required>
+    </div>
+    <div class="field">
+      <label for="new-folder-parent">Parent folder</label>
+      {{ folder_select("parent_id", "new-folder-parent", "") }}
+    </div>
+    <button type="submit">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
+      Create folder
+    </button>
+  </form>
+
+  {% if folder_rows %}
+  <div class="folder-admin-list">
+    {% for item in folder_rows %}
+    <div class="folder-admin-row">
+      <span class="folder-admin-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+      <div class="folder-admin-main">
+        <strong>{{ item.folder.name }}</strong>
+        <span class="folder-path">{{ item.label }}</span>
+      </div>
+      <span class="pill">{{ item.file_count }} {{ "file" if item.file_count == 1 else "files" }} · {{ item.enabled }} public</span>
+      <details class="inline-editor">
+        <summary>Rename</summary>
+        <form method="post" action="/folders/{{ item.folder.id }}/rename">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="text" name="name" value="{{ item.folder.name }}" maxlength="80" required aria-label="New name for {{ item.folder.name }}">
+          <button class="button btn-small" type="submit">Save</button>
+        </form>
+      </details>
+      <form class="delete-form" method="post" action="/folders/{{ item.folder.id }}/delete" data-confirm="Delete folder {{ item.label }}? It must be empty.">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="btn-danger btn-small" type="submit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg>
+          Delete
+        </button>
+      </form>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small folder-empty">No folders yet. Files can also live at the root.</p>
+  {% endif %}
+</section>
+
+<section class="library" aria-labelledby="library-title">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Library</p>
+      <h2 id="library-title">All files</h2>
+    </div>
+    <p class="section-note">Disabled files are hidden from the public page and cannot be downloaded there.</p>
+  </div>
+
+  {% if files %}
+  <div class="admin-list">
+    {% for f in files %}
+    <article class="file-card admin-file {{ '' if f.enabled else 'is-disabled' }}">
+      <span class="file-badge" aria-hidden="true">{{ f.name|fileext }}</span>
+      <div class="file-main">
+        <h3 class="filename">{{ f.name }}</h3>
+        <p class="file-meta">
+          <span class="path-chip">{{ folder_labels.get(f.folder_id, "Root") }}</span>
+          <span>{{ f.size|filesize }}</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span>{{ f.created_at|datefmt }}</span>
+          <span class="meta-dot" aria-hidden="true">·</span>
+          <span class="mono" title="SHA-256">{{ f.sha256[:12] }}</span>
+        </p>
+        {% if f.note %}<p class="file-note">{{ f.note }}</p>{% endif %}
+      </div>
+      <span class="badge {{ 'ok' if f.enabled else 'off' }}">
+        <span class="badge-dot" aria-hidden="true"></span>{{ "Public" if f.enabled else "Disabled" }}
+      </span>
+      <div class="admin-actions">
+        <form class="toggle-form" method="post" action="/files/{{ f.id }}/toggle">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label class="switch" title="{{ 'Disable public access' if f.enabled else 'Enable public access' }}">
+            <input type="checkbox" name="enabled" value="1" {% if f.enabled %}checked{% endif %}>
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+            <span class="switch-label">Public</span>
+          </label>
+          <button class="button btn-ghost btn-small apply-toggle" type="submit">Apply</button>
+        </form>
+        <a class="button btn-ghost btn-small" href="/f/{{ f.id }}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-download"></use></svg>
+          Download
+        </a>
+        <form class="delete-form" method="post" action="/files/{{ f.id }}/delete" data-confirm="Delete {{ f.name }}? This cannot be undone.">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="btn-danger btn-small" type="submit">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-trash"></use></svg>
+            Delete
+          </button>
+        </form>
+      </div>
+      <details class="file-editor">
+        <summary>Edit note &amp; folder</summary>
+        <form class="file-edit-form" method="post" action="/files/{{ f.id }}/edit">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <div class="field field-grow">
+            <label for="note-{{ f.id }}">Note</label>
+            <textarea id="note-{{ f.id }}" name="note" maxlength="500" rows="3" placeholder="What is this file for?">{{ f.note }}</textarea>
+          </div>
+          <div class="field">
+            <label for="folder-{{ f.id }}">Folder</label>
+            {{ folder_select("folder_id", "folder-" ~ f.id, f.folder_id) }}
+          </div>
+          <button class="button btn-small" type="submit">Save</button>
+        </form>
+      </details>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state panel">
+    <span class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+    <h2>No files yet</h2>
+    <p>Upload the first file above and it will appear here and on the public shelf.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="/static/admin.js?v={{ app_version }}"></script>
+{% endblock %}

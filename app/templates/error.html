@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} — {{ app_name }}{% endblock %}
+{% block content %}
+<section class="auth-wrap auth-wrap-narrow">
+  <div class="auth-panel panel error-page">
+    <span class="error-code">{{ status_code }}</span>
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Request failed</p>
+    <h1>{{ title }}</h1>
+    <p class="auth-lede">{{ message }}</p>
+    <a class="button" href="/">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>
+      Back to {{ app_name }}
+    </a>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,159 @@
+from __future__ import annotations
+
+import hashlib
+import json
+
+import pytest
+
+from app.store import (
+    FileRecord,
+    FileStore,
+    FolderNotEmpty,
+    InvalidName,
+    NotFound,
+    ReadOnlyStore,
+    StoreError,
+    format_bytes,
+    new_id,
+    sanitize_filename,
+    sanitize_folder_name,
+    sanitize_note,
+    utc_now,
+)
+
+
+def test_layout_and_empty_index(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    assert store.index_path.is_file()
+    assert store.files_dir.is_dir()
+    assert store.tmp_dir.is_dir()
+    assert store.all_files() == ()
+    assert store.stats()["count"] == 0
+
+
+def test_filename_sanitization():
+    assert sanitize_filename("../../evil.txt") == "evil.txt"
+    assert sanitize_filename(r"C:\temp\report.pdf") == "report.pdf"
+    assert sanitize_filename("a\x00b\nc.txt") == "abc.txt"
+    assert sanitize_filename("..") == "file"
+    assert sanitize_filename(None) == "file"
+    assert len(sanitize_filename("x" * 500 + ".txt")) <= 180
+    assert sanitize_filename("\u202eevil.exe") == "evil.exe"
+
+
+def test_ids_are_random_and_valid():
+    first, second = new_id(), new_id()
+    assert first != second
+    assert len(first) >= 20
+
+
+def test_read_only_store_refuses_writes(tmp_path):
+    writable = FileStore(tmp_path / "data")
+    writable.ensure_layout()
+    read_only = FileStore(tmp_path / "data", read_only=True)
+    with pytest.raises(ReadOnlyStore):
+        read_only.ensure_layout()
+    assert read_only.all_files() == ()
+
+
+def test_missing_file_raises_not_found(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    with pytest.raises(NotFound):
+        store.get("a" * 22)
+
+
+def test_corrupt_index_is_reported(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    store.index_path.write_text("{not json", encoding="utf-8")
+    with pytest.raises(StoreError):
+        store.all_files()
+
+
+def test_format_bytes():
+    assert format_bytes(0) == "0 B"
+    assert format_bytes(1024) == "1.0 KiB"
+    assert format_bytes(2 * 1024 * 1024) == "2.0 MiB"
+
+
+def test_timestamp_is_iso_utc():
+    value = utc_now()
+    assert value.endswith("Z")
+    assert "T" in value
+
+
+def test_folder_names_and_notes():
+    assert sanitize_folder_name("  Remote   support ") == "Remote support"
+    assert sanitize_folder_name("Windows/Linux") == "Windows-Linux"
+    assert sanitize_folder_name("   ") is None
+    assert sanitize_note("  line one\r\nline two  ") == "line one\nline two"
+    assert len(sanitize_note("x" * 900)) == 500
+
+
+def test_folder_tree_operations(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    parent = store.create_folder("Remote support", None)
+    child = store.create_folder("Windows", parent.id)
+    assert store.get_folder(child.id).parent_id == parent.id
+    assert store.folder_label(child.id) == "Remote support / Windows"
+    with pytest.raises(InvalidName):
+        store.create_folder("windows", parent.id)
+    with pytest.raises(NotFound):
+        store.create_folder("Linux", "not-a-folder-id")
+    renamed = store.rename_folder(child.id, "Windows clients")
+    assert renamed.name == "Windows clients"
+    with pytest.raises(FolderNotEmpty):
+        store.delete_folder(parent.id)
+    store.delete_folder(child.id)
+    store.delete_folder(parent.id)
+    assert store.all_folders() == ()
+
+
+def test_file_can_move_and_carry_a_note(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    folder = store.create_folder("Support", None)
+    body = b"data"
+    record = FileRecord(
+        id=new_id(),
+        name="tool.bin",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+        created_at=utc_now(),
+    )
+    (store.files_dir / record.id).write_bytes(body)
+    store.add_records([record])
+    updated = store.update_file(record.id, folder_id=folder.id, note="Windows tool")
+    assert updated.folder_id == folder.id
+    assert updated.note == "Windows tool"
+    assert store.folder_contents(folder.id, public_only=True)[2][0].id == record.id
+    with pytest.raises(NotFound):
+        store.update_file(record.id, folder_id="not-a-folder-id", note="")
+
+
+def test_v1_index_is_migrated_on_read(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.root.mkdir(parents=True)
+    body = b"old"
+    file_id = new_id()
+    payload = {
+        "version": 1,
+        "files": [
+            {
+                "id": file_id,
+                "name": "old.txt",
+                "size": len(body),
+                "sha256": hashlib.sha256(body).hexdigest(),
+                "created_at": utc_now(),
+                "enabled": True,
+            }
+        ],
+    }
+    store.index_path.write_text(json.dumps(payload), encoding="utf-8")
+    snapshot = store.snapshot()
+    assert snapshot.folders == ()
+    assert snapshot.files[0].folder_id is None
+    assert snapshot.files[0].note == ""
