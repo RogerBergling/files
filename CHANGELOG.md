@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Give the Compose bridge networks explicit configurable subnets
+  (`FILES_PUBLIC_SUBNET`, `FILES_ADMIN_SUBNET`, `FILES_LOCAL_SUBNET`) so a host
+  with an exhausted Docker default address pool can still start the stack.
+- Document the `all predefined address pools have been fully subnetted` failure
+  and the inspection/override procedure.
+
 ## 0.2.1 — 2026-12-13
 
 - Security review of the public application and deployment path. No Critical or

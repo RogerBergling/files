@@ -233,6 +233,7 @@ backup.
 | `413 Request body too large` | Raise `MAX_UPLOAD_BYTES` (and the HAProxy body limit, if set). |
 | Upload says the store could not be written | Volume ownership/permissions. The named volume should be UID 1000; a bind mount must be `chown 1000:1000`. |
 | GHCR pull denied | Log in with a token that has `read:packages`, or make the package public. |
+| `all predefined address pools have been fully subnetted` | Docker has exhausted its default bridge pool. The Compose file now uses explicit subnets. Pick three unused `/24` ranges in `.env` (`FILES_PUBLIC_SUBNET`, `FILES_ADMIN_SUBNET`, `FILES_LOCAL_SUBNET`), then `docker compose down && docker compose up -d`. Inspect current ranges with `docker network inspect $(docker network ls -q) --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'`. |
 | HAProxy 503 | The public container is not healthy; `docker compose ps` and `curl 127.0.0.1:8000/healthz`. |
 
 ## 11. What not to do

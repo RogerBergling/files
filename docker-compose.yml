@@ -127,5 +127,15 @@ volumes:
 networks:
   # Separate bridges: a compromised public container cannot reach the admin
   # service by container name. Host-published ports are unaffected.
+  #
+  # Explicit subnets avoid Docker's default address-pool exhaustion
+  # ("all predefined address pools have been fully subnetted"). If these
+  # ranges overlap your LAN or another Docker network, override them in .env.
   files_public_net:
+    ipam:
+      config:
+        - subnet: ${FILES_PUBLIC_SUBNET:-10.213.10.0/24}
   files_admin_net:
+    ipam:
+      config:
+        - subnet: ${FILES_ADMIN_SUBNET:-10.213.11.0/24}

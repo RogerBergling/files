@@ -38,3 +38,7 @@ examples/docker-compose.local.yml down`. The local volume is
 This example is for development and demos. For anything internet-facing use
 the root `docker-compose.yml`, the HAProxy sample, a pinned image digest and
 the hardening checklist in [SECURITY.md](../SECURITY.md).
+
+The local network uses `FILES_LOCAL_SUBNET` (default `10.213.12.0/24`) so it
+does not consume Docker's default address pool. If that range overlaps your
+LAN or another Docker network, override it in `.env`.

@@ -20,6 +20,8 @@ services:
       - --workers
       - "1"
       - --no-server-header
+    networks:
+      - files_local_net
     ports:
       - "127.0.0.1:8000:8000"
     volumes:
@@ -62,6 +64,8 @@ services:
       - --workers
       - "1"
       - --no-server-header
+    networks:
+      - files_local_net
     ports:
       - "127.0.0.1:8081:8001"
     volumes:
@@ -98,3 +102,9 @@ services:
 
 volumes:
   files_local_data:
+
+networks:
+  files_local_net:
+    ipam:
+      config:
+        - subnet: ${FILES_LOCAL_SUBNET:-10.213.12.0/24}

@@ -233,7 +233,26 @@ value does not appear in `docker inspect`.
 | `ADMIN_BIND_IP` | `127.0.0.1` | Host address for the admin port. Set to the LAN IP for remote LAN access. |
 | `ADMIN_PORT` | `8081` | Published admin port. |
 | `FORWARDED_ALLOW_IPS` | `127.0.0.1` | Peers trusted for `X-Forwarded-*` on the public app. |
+| `FILES_PUBLIC_SUBNET` | `10.213.10.0/24` | Explicit public bridge subnet. Change if it overlaps your LAN or Docker. |
+| `FILES_ADMIN_SUBNET` | `10.213.11.0/24` | Explicit admin bridge subnet. |
+| `FILES_LOCAL_SUBNET` | `10.213.12.0/24` | Subnet for `examples/docker-compose.local.yml` only. |
 | `FILES_IMAGE` | `ghcr.io/rogerbergling/files:latest` | Full image reference (tag or digest). Pin a version on production hosts. |
+
+If Docker reports `all predefined address pools have been fully subnetted`,
+set three unused private `/24` ranges in `.env`:
+
+```dotenv
+FILES_PUBLIC_SUBNET=10.213.10.0/24
+FILES_ADMIN_SUBNET=10.213.11.0/24
+FILES_LOCAL_SUBNET=10.213.12.0/24
+```
+
+Check existing Docker subnets first:
+
+```bash
+docker network inspect $(docker network ls -q) \
+  --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} {{end}}'
+```
 
 ## Visibility semantics
 
