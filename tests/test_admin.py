@@ -402,6 +402,38 @@ def test_bulk_move_requires_a_selection(logged_in_admin: TestClient, admin_csrf:
     assert response.headers["location"] == "/?err=files_required"
 
 
+def test_admin_toggles_folder_protection(
+    logged_in_admin: TestClient, admin_csrf: str, data_dir: Path
+):
+    created = logged_in_admin.post(
+        "/folders",
+        data={"csrf": admin_csrf, "name": "Protected Area", "parent_id": ""},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    folder = FileStore(data_dir).all_folders()[0]
+    csrf = csrf_from(logged_in_admin.get(f"/?folder={folder.id}").text)
+    enabled = logged_in_admin.post(
+        f"/folders/{folder.id}/protection",
+        data={"csrf": csrf, "protected": "1", "return_folder": folder.id},
+        follow_redirects=False,
+    )
+    assert enabled.status_code == 303
+    assert f"folder={folder.id}" in enabled.headers["location"]
+    assert "ok=folder_protection" in enabled.headers["location"]
+    assert FileStore(data_dir).get_folder(folder.id).protected is True
+    page = logged_in_admin.get(f"/?folder={folder.id}")
+    assert 'name="protected" value="1" checked' in page.text
+
+    disabled = logged_in_admin.post(
+        f"/folders/{folder.id}/protection",
+        data={"csrf": csrf_from(page.text), "return_folder": folder.id},
+        follow_redirects=False,
+    )
+    assert disabled.status_code == 303
+    assert FileStore(data_dir).get_folder(folder.id).protected is False
+
+
 def test_folder_move_and_cycle_rejection(
     logged_in_admin: TestClient, admin_csrf: str, data_dir: Path
 ):

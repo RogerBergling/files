@@ -85,6 +85,7 @@ class FolderRecord:
     name: str
     parent_id: str | None
     created_at: str
+    protected: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -92,6 +93,7 @@ class FolderRecord:
             "name": self.name,
             "parent_id": self.parent_id,
             "created_at": self.created_at,
+            "protected": self.protected,
         }
 
     @classmethod
@@ -102,6 +104,7 @@ class FolderRecord:
         name = raw.get("name")
         parent_id = raw.get("parent_id")
         created_at = raw.get("created_at")
+        protected = raw.get("protected", False)
         if not isinstance(folder_id, str) or not _ID_RE.fullmatch(folder_id):
             raise StoreError("index contains an invalid folder id")
         if (
@@ -120,11 +123,19 @@ class FolderRecord:
             raise StoreError(f"index contains an invalid parent for {folder_id}")
         if not isinstance(created_at, str):
             raise StoreError(f"index contains an invalid timestamp for {folder_id}")
+        if not isinstance(protected, bool):
+            raise StoreError(f"index contains an invalid protection flag for {folder_id}")
         try:
             datetime.fromisoformat(created_at)
         except ValueError as exc:
             raise StoreError(f"index contains an invalid timestamp for {folder_id}") from exc
-        return cls(id=folder_id, name=name, parent_id=parent_id, created_at=created_at)
+        return cls(
+            id=folder_id,
+            name=name,
+            parent_id=parent_id,
+            created_at=created_at,
+            protected=protected,
+        )
 
 
 @dataclass(frozen=True)
@@ -214,6 +225,7 @@ class FolderSummary:
     file_count: int
     total_bytes: int
     child_count: int
+    protected: bool = False
 
 
 def utc_now() -> str:
@@ -534,6 +546,51 @@ class FileStore:
             return "Root"
         return " / ".join(folder.name for folder in self.folder_path(folder_id))
 
+    def folder_is_protected(self, folder_id: str | None) -> bool:
+        if folder_id is None:
+            return False
+        return any(folder.protected for folder in self.folder_path(folder_id))
+
+    def protected_folder_ids(self) -> frozenset[str]:
+        snapshot = self._read_index(use_cache=True)
+        by_id = {folder.id: folder for folder in snapshot.folders}
+        protected: set[str] = set()
+        for folder in snapshot.folders:
+            current: FolderRecord | None = folder
+            seen: set[str] = set()
+            while current is not None:
+                if current.id in seen:
+                    raise StoreError("folder cycle")
+                seen.add(current.id)
+                if current.protected:
+                    protected.add(folder.id)
+                    break
+                current = by_id.get(current.parent_id) if current.parent_id else None
+        return frozenset(protected)
+
+    def set_folder_protected(self, folder_id: str, protected: bool) -> FolderRecord:
+        self._require_writable()
+        with self._exclusive():
+            snapshot = self._read_index_uncached()
+            target = next((folder for folder in snapshot.folders if folder.id == folder_id), None)
+            if target is None:
+                raise NotFound("folder not found")
+            updated = tuple(
+                FolderRecord(
+                    id=folder.id,
+                    name=folder.name,
+                    parent_id=folder.parent_id,
+                    created_at=folder.created_at,
+                    protected=protected,
+                )
+                if folder.id == folder_id
+                else folder
+                for folder in snapshot.folders
+            )
+            self._write_index(IndexSnapshot(folders=updated, files=snapshot.files))
+        self._cache_key = None
+        return next(folder for folder in updated if folder.id == folder_id)
+
     def folder_options(
         self, *, use_cache: bool = True
     ) -> tuple[list[tuple[FolderRecord, int, str]], list[tuple[FolderRecord, int, str]]]:
@@ -645,11 +702,16 @@ class FileStore:
         return found
 
     def folder_summaries(
-        self, parent_id: str | None, *, public_only: bool
+        self,
+        parent_id: str | None,
+        *,
+        public_only: bool,
+        exclude_protected: bool = False,
     ) -> tuple[FolderSummary, ...]:
         snapshot = self._read_index(use_cache=True)
         if parent_id is not None:
             self.get_folder(parent_id)
+        protected_ids = self.protected_folder_ids() if exclude_protected else frozenset()
         children = [folder for folder in snapshot.folders if folder.parent_id == parent_id]
         children.sort(key=lambda folder: folder.name.casefold())
         summaries: list[FolderSummary] = []
@@ -658,7 +720,9 @@ class FileStore:
             files = [
                 record
                 for record in snapshot.files
-                if record.folder_id in subtree and (record.enabled or not public_only)
+                if record.folder_id in subtree
+                and (record.enabled or not public_only)
+                and record.folder_id not in protected_ids
             ]
             direct_children = sum(
                 1 for candidate in snapshot.folders if candidate.parent_id == folder.id
@@ -671,12 +735,17 @@ class FileStore:
                     file_count=len(files),
                     total_bytes=sum(record.size for record in files),
                     child_count=direct_children,
+                    protected=self.folder_is_protected(folder.id),
                 )
             )
         return tuple(summaries)
 
     def folder_contents(
-        self, folder_id: str | None, *, public_only: bool
+        self,
+        folder_id: str | None,
+        *,
+        public_only: bool,
+        exclude_protected: bool = False,
     ) -> tuple[FolderRecord | None, tuple[FolderSummary, ...], tuple[FileRecord, ...]]:
         snapshot = self._read_index(use_cache=True)
         current = self.get_folder(folder_id) if folder_id is not None else None
@@ -685,7 +754,13 @@ class FileStore:
             for record in snapshot.files
             if record.folder_id == folder_id and (record.enabled or not public_only)
         )
-        return current, self.folder_summaries(folder_id, public_only=public_only), files
+        return (
+            current,
+            self.folder_summaries(
+                folder_id, public_only=public_only, exclude_protected=exclude_protected
+            ),
+            files,
+        )
 
     def files_in_subtree(
         self, folder_id: str, *, public_only: bool
@@ -883,6 +958,7 @@ class FileStore:
                     name=clean_name,
                     parent_id=folder.parent_id,
                     created_at=folder.created_at,
+                    protected=folder.protected,
                 )
                 if folder.id == folder_id
                 else folder
@@ -926,6 +1002,7 @@ class FileStore:
                     name=folder.name,
                     parent_id=parent_id,
                     created_at=folder.created_at,
+                    protected=folder.protected,
                 )
                 if folder.id == folder_id
                 else folder

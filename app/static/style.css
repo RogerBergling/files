@@ -303,6 +303,29 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .folder-copy > span { font-size: 0.68rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.25rem; }
 .folder-arrow { width: 15px; height: 15px; color: var(--dim); flex: 0 0 auto; margin-left: auto; }
 .folder-card:hover .folder-arrow { color: var(--accent); }
+.folder-card.is-locked {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--warn) 34%, var(--line));
+}
+.folder-card.is-locked .folder-icon {
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 28%, transparent);
+}
+.folder-card.is-locked:hover { border-color: var(--warn); }
+.folder-card.is-protected .folder-icon {
+  color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-2) 26%, transparent);
+}
+.locked-label {
+  color: var(--warn) !important;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.chip-locked { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, transparent); }
+.chip-locked svg { color: var(--warn); }
+.hero-chips .inline-form { display: inline-flex; margin: 0; }
 
 /* Toolbar / search */
 .toolbar {

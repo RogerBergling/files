@@ -37,19 +37,22 @@ sensitive material, split the public and private data views (see
 |---|---|---|---|
 | GET | `/` | Lists enabled top-level folders/files | Read-only index, trusted Host, security headers |
 | GET | `/folder/{id}` | Lists one enabled folder | Validated random id, read-only index |
-| GET | `/f/{id}` | Streams one enabled file | Id regex, enabled check, regular-file check, size check |
+| GET | `/f/{id}` | Streams one enabled file | Id regex, enabled/protection check, regular-file check, size check |
+| POST | `/unlock` | Unlocks protected folders for this session | CSRF, origin check, scrypt, per-IP throttle, 64 KiB body cap |
+| POST | `/lock` | Clears the protected-section session | CSRF, origin check |
 | GET | `/healthz` | `{"status":"ok"}` or 503 | No metadata beyond status |
 | GET | `/robots.txt` | Crawler hint | Static text |
 | GET | `/static/*` | CSS/JS/favicon only | Starlette static root; no uploaded files |
 
-No public route mutates state. There is no public login, upload, delete,
-toggle, folder-management or admin route. Non-GET methods return 404/405.
+No public route mutates files or metadata. The only public POST routes manage
+the signed protected-section session cookie. There is no public upload, delete,
+folder-management or admin route.
 
 ## Findings
 
 | ID | Severity | Status | Finding |
 |---|---|---|---|
-| PUBLIC-01 | Medium if disabled files are sensitive; Low for this project | Accepted / documented | The public container mounts the whole `/data` volume read-only. A remote-code-execution bug in the public app could read `index.json` and disabled objects directly, bypassing the app-level enabled check. |
+| PUBLIC-01 | Medium if disabled/protected files are sensitive; Low for this project | Accepted / documented | The public container mounts the whole `/data` volume read-only. A remote-code-execution bug in the public app could read `index.json`, disabled objects and protected objects directly, bypassing app-level checks. |
 | PUBLIC-02 | Low | Accepted | `verify_object()` checks a path with `lstat()` and `FileResponse` reopens it. A local writer could race a symlink between check and open. The public container cannot write; the admin container/host can. |
 | PUBLIC-03 | Low | Accepted / operational | No application-level download rate limiting. Availability is delegated to HAProxy/network limits. |
 | PUBLIC-04 | Low | Accepted / operational | The public container can make outbound connections. If it is compromised, enabled data could be exfiltrated. Restrict egress at the host/firewall if this matters. |
@@ -76,8 +79,9 @@ toggle, folder-management or admin route. Non-GET methods return 404/405.
 
 ### Public read-only boundary
 
-- The public ASGI app contains only GET routes and uses a `FileStore` created
-  with `read_only=True`.
+- The public ASGI app's file routes are GET-only and use a `FileStore` created
+  with `read_only=True`; the only POST routes manage the protected-section
+  session cookie.
 - The Compose public service mounts `files_data:/data:ro`.
 - The public root filesystem is read-only, the process is non-root, all
   capabilities are dropped and `no-new-privileges` is set.
@@ -108,8 +112,9 @@ toggle, folder-management or admin route. Non-GET methods return 404/405.
 - HSTS on HTTPS, `Cache-Control: no-store` on dynamic HTML/errors and
   `private, no-cache` on downloads.
 - TrustedHost validation for the public hostname and loopback health checks.
-- No public cookies, no CORS, no third-party requests, no analytics and no
-  inline JavaScript.
+- No public cookies during normal browsing (the protected-section unlock uses
+  a signed `HttpOnly` session cookie), no CORS, no third-party requests, no
+  analytics and no inline JavaScript.
 - Jinja autoescaping covers filenames, folder names, notes and search queries;
   adversarial tests verify no raw HTML is rendered.
 
@@ -133,14 +138,59 @@ toggle, folder-management or admin route. Non-GET methods return 404/405.
 - `.env`, keys, local data and secrets are gitignored; `.env.example` contains
   no real values.
 
+## Addendum — 2026-12-17: protected folders
+
+A shared-password gate was added for folders marked **Protected** in the admin.
+The public file store remains read-only; the only new public POST routes are
+`/unlock` and `/lock`, which set or clear a signed session cookie.
+
+### Controls reviewed
+
+- **Password storage:** `PROTECTED_PASSWORD_HASH` is an scrypt hash validated at
+  startup; `PROTECTED_PASSWORD` is a 12+ character fallback hashed at startup.
+  The protected password is only passed to the public container, never admin.
+- **Unlock verification:** constant-time scrypt (`run_in_threadpool`), per-IP
+  failed-attempt throttling (5 per 15 minutes by default), generic error.
+- **Unlock request integrity:** per-session CSRF token plus same-origin /
+  `Sec-Fetch-Site` checks; 64 KiB request body limit on the public app.
+- **Session:** signed `HttpOnly`, `SameSite=Lax` cookie; `Secure` and
+  `__Host-` prefix when `PUBLIC_BASE_URL` is HTTPS. Signing key is derived from
+  the password hash, so changing the password invalidates old sessions.
+- **Hidden content before unlock:** protected folder cards show only the folder
+  name and "Protected · password required". Child folder names, file names,
+  notes, counts/sizes and download links are omitted. `/folder/{id}` renders
+  only the password form; direct `/f/{id}` downloads return 404. Protected
+  files are excluded from public hero totals and folder counts.
+- **Inheritance and movement:** protection applies to a folder and every
+  descendant; moving a child out of a protected ancestor removes inherited
+  protection unless the child itself is Protected. Folder rename/move preserve
+  the flag.
+- **Fail closed:** if no protected password is configured, protected folders
+  stay locked, the page says access is not configured, and `/unlock` returns
+  503.
+- **Lock:** `POST /lock` requires the session CSRF token and clears the session.
+
+### Accepted residual risks
+
+- The gate is **not encryption**: protected files, notes and the index remain
+  unencrypted on `/data`, and the public container can read them if it is
+  compromised. This matches the "no secret files" model.
+- One shared password for all protected folders; no per-user accounts.
+- Unlock sessions are stateless; a copied cookie remains valid until expiry or
+  password/session-secret change. The Lock button only clears the browser's
+  cookie.
+- Unlock throttling is in-memory and per process.
+- Folder names themselves are visible as locked cards; contents and file names
+  are hidden.
+
 ## Residual risks and recommendations
 
-1. **Do not store secrets here.** Enabled files are public by definition, and
-   disabled files are not encrypted at rest. This matches the project's stated
-   use case.
-2. If disabled files become sensitive, split `/data` into a public view and a
-   private store (or use separate UIDs/permissions) so the public container
-   cannot read disabled objects even with RCE.
+1. **Do not store secrets here.** Enabled files are public by definition.
+   Disabled and protected files are not encrypted at rest; protection is a
+   password gate. This matches the project's stated use case.
+2. If disabled or protected files become sensitive, split `/data` into a
+   public view and a private store (or use separate UIDs/permissions) so the
+   public container cannot read them even with RCE.
 3. Restrict public-container egress at the host firewall if exfiltration
    resistance is required.
 4. Put HAProxy download limits/connection limits in front of the public
@@ -153,7 +203,7 @@ toggle, folder-management or admin route. Non-GET methods return 404/405.
 ## Verification run
 
 ```text
-pytest -q                         73 passed
+pytest -q                         80 passed
 ruff check app tests              pass
 ruff check app --select S         pass
 bandit -q -r app -ll              no issues

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
@@ -9,12 +10,22 @@ import pytest
 from starlette.testclient import TestClient
 
 from app.config import PublicSettings
+from app.passwords import hash_password
 from app.public import create_app
 from app.store import FileRecord, FileStore, ReadOnlyStore, new_id, utc_now
 from app.web import content_disposition
+from tests.conftest import csrf_from
 
 
-def seed_file(store: FileStore, name: str, body: bytes, *, enabled: bool = True) -> FileRecord:
+def seed_file(
+    store: FileStore,
+    name: str,
+    body: bytes,
+    *,
+    enabled: bool = True,
+    folder_id: str | None = None,
+    note: str = "",
+) -> FileRecord:
     store.ensure_layout()
     record = FileRecord(
         id=new_id(),
@@ -23,6 +34,8 @@ def seed_file(store: FileStore, name: str, body: bytes, *, enabled: bool = True)
         sha256=hashlib.sha256(body).hexdigest(),
         created_at=utc_now(),
         enabled=enabled,
+        folder_id=folder_id,
+        note=note,
     )
     (store.files_dir / record.id).write_bytes(body)
     store.add_records([record])
@@ -212,3 +225,199 @@ def test_public_range_request_keeps_attachment_headers(
     assert response.content == b"bcd"
     assert response.headers["content-disposition"].startswith("attachment;")
     assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def _unlock_settings(public_settings: PublicSettings, **overrides) -> PublicSettings:
+    values = {
+        "protected_password_hash": hash_password("protected test password"),
+        "protected_max_attempts": 3,
+        "protected_window_seconds": 60,
+        "public_base_url": "http://testserver",
+    }
+    values.update(overrides)
+    return dataclasses.replace(public_settings, **values)
+
+
+def _seed_protected_tree(data_dir: Path):
+    store = FileStore(data_dir)
+    store.ensure_layout()
+    folder = store.create_folder("Protected", None)
+    child = store.create_folder("Child section", folder.id)
+    store.set_folder_protected(folder.id, True)
+    public_file = seed_file(store, "public.txt", b"public", note="Open note")
+    locked_file = seed_file(
+        store,
+        "secret.txt",
+        b"locked",
+        folder_id=folder.id,
+        note="Hidden locked note",
+    )
+    child_file = seed_file(
+        store,
+        "inside-child.txt",
+        b"child",
+        folder_id=child.id,
+        note="Hidden child note",
+    )
+    return folder, child, public_file, locked_file, child_file
+
+
+def test_protected_folder_locked_view_hides_files_and_downloads(
+    public_settings: PublicSettings, data_dir: Path
+):
+    folder, child, _public_file, locked_file, _child_file = _seed_protected_tree(data_dir)
+    settings = _unlock_settings(public_settings)
+    with TestClient(
+        create_app(settings), client=("127.0.0.1", 50000)
+    ) as client:
+        root = client.get("/")
+        assert root.status_code == 200
+        assert "public.txt" in root.text
+        assert "Protected · password required" in root.text
+        assert "Protected" in root.text
+        assert "secret.txt" not in root.text
+        assert "Hidden locked note" not in root.text
+        assert "Child section" not in root.text
+        assert f'href="/folder/{folder.id}"' in root.text
+
+        locked = client.get(f"/folder/{folder.id}")
+        assert locked.status_code == 200
+        assert "Protected section" in locked.text
+        assert "secret.txt" not in locked.text
+        assert "Child section" not in locked.text
+        assert "/unlock" in locked.text
+        assert client.get(f"/f/{locked_file.id}").status_code == 404
+        assert client.get(f"/folder/{child.id}").status_code == 200
+        assert "inside-child.txt" not in client.get(f"/folder/{child.id}").text
+
+
+def test_protected_folder_unlock_download_and_lock(
+    public_settings: PublicSettings, data_dir: Path
+):
+    folder, child, _public_file, locked_file, child_file = _seed_protected_tree(data_dir)
+    settings = _unlock_settings(public_settings)
+    with TestClient(
+        create_app(settings), client=("127.0.0.1", 50000)
+    ) as client:
+        locked = client.get(f"/folder/{folder.id}")
+        token = csrf_from(locked.text)
+        wrong = client.post(
+            "/unlock",
+            data={
+                "csrf": token,
+                "password": "wrong password",
+                "next_folder": folder.id,
+            },
+            follow_redirects=False,
+        )
+        assert wrong.status_code == 401
+        assert "Incorrect password." in wrong.text
+        assert "secret.txt" not in wrong.text
+
+        unlocked = client.post(
+            "/unlock",
+            data={
+                "csrf": csrf_from(client.get(f"/folder/{folder.id}").text),
+                "password": "protected test password",
+                "next_folder": folder.id,
+            },
+            follow_redirects=False,
+        )
+        assert unlocked.status_code == 303
+        assert unlocked.headers["location"] == f"/folder/{folder.id}"
+
+        page = client.get(f"/folder/{folder.id}")
+        assert "secret.txt" in page.text
+        assert "Hidden locked note" in page.text
+        assert "Child section" in page.text
+        assert "Protected sections unlocked" in page.text
+        assert "Lock protected sections" in page.text
+
+        download = client.get(f"/f/{locked_file.id}")
+        assert download.status_code == 200
+        assert download.content == b"locked"
+
+        child_page = client.get(f"/folder/{child.id}")
+        assert "inside-child.txt" in child_page.text
+        assert client.get(f"/f/{child_file.id}").status_code == 200
+        assert "Lock protected sections" in client.get("/").text
+
+        locked_again = client.post(
+            "/lock",
+            data={
+                "csrf": csrf_from(page.text),
+                "next_folder": folder.id,
+            },
+            follow_redirects=False,
+        )
+        assert locked_again.status_code == 303
+        assert locked_again.headers["location"] == f"/folder/{folder.id}"
+        assert "Protected section" in client.get(f"/folder/{folder.id}").text
+        assert client.get(f"/f/{locked_file.id}").status_code == 404
+
+
+def test_unlock_requires_csrf_and_rate_limits(
+    public_settings: PublicSettings, data_dir: Path
+):
+    folder, *_ = _seed_protected_tree(data_dir)
+    settings = _unlock_settings(
+        public_settings,
+        protected_max_attempts=2,
+        protected_window_seconds=60,
+    )
+    with TestClient(
+        create_app(settings), client=("127.0.0.1", 50000)
+    ) as client:
+        page = client.get(f"/folder/{folder.id}")
+        token = csrf_from(page.text)
+        missing = client.post(
+            "/unlock",
+            data={"password": "protected test password", "next_folder": folder.id},
+            follow_redirects=False,
+        )
+        assert missing.status_code == 403
+
+        for _ in range(2):
+            failed = client.post(
+                "/unlock",
+                data={
+                    "csrf": token,
+                    "password": "wrong",
+                    "next_folder": folder.id,
+                },
+                follow_redirects=False,
+            )
+            assert failed.status_code == 401
+        limited = client.post(
+            "/unlock",
+            data={
+                "csrf": token,
+                "password": "protected test password",
+                "next_folder": folder.id,
+            },
+            follow_redirects=False,
+        )
+        assert limited.status_code == 429
+        assert "Retry-After" in limited.headers
+
+
+def test_protected_folder_without_configured_password_fails_closed(
+    public_settings: PublicSettings, data_dir: Path
+):
+    folder, *_ = _seed_protected_tree(data_dir)
+    with TestClient(create_app(public_settings), client=("127.0.0.1", 50000)) as client:
+        page = client.get(f"/folder/{folder.id}")
+        assert page.status_code == 200
+        assert "Protected access is not configured" in page.text
+        assert "secret.txt" not in page.text
+        response = client.post(
+            "/unlock",
+            data={
+                "csrf": csrf_from(page.text),
+                "password": "anything",
+                "next_folder": folder.id,
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 503
+        assert "secret.txt" not in response.text

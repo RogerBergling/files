@@ -277,6 +277,8 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             return ("Folder deleted.", "")
         if ok == "folder_moved":
             return ("Folder moved.", "")
+        if ok == "folder_protection":
+            return ("Folder protection updated.", "")
         if ok == "files_moved":
             return ("Selected files moved.", "")
         errors = {
@@ -485,6 +487,7 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
                     "label": label,
                     "file_count": len(direct),
                     "enabled": sum(1 for record in direct if record.enabled),
+                    "effective_protected": store.folder_is_protected(folder_record.id),
                     "move_tree": move_tree,
                 }
             )
@@ -769,6 +772,39 @@ def create_app(settings: AdminSettings | None = None) -> FastAPI:
             return admin_redirect(return_folder, err="store")
         logger.info("admin moved folder %s (%s)", folder.id, folder.name)
         return admin_redirect(return_folder, ok="folder_moved")
+
+    @app.post("/folders/{folder_id}/protection")
+    async def set_folder_protection(
+        request: Request,
+        folder_id: str,
+        protected: str | None = Form(default=None),
+        return_folder: str = Form(default=""),
+        csrf: str = Form(default=""),
+        _: None = Depends(require_admin),
+    ):
+        try:
+            require_csrf(request, csrf)
+        except CsrfError:
+            return admin_error(
+                request,
+                title="Request rejected",
+                message="The form expired. Reload the admin page and try again.",
+                status_code=403,
+            )
+        try:
+            folder = store.set_folder_protected(folder_id, protected is not None)
+        except NotFound:
+            return admin_redirect(return_folder, err="folder_missing")
+        except StoreError:
+            logger.exception("could not update folder protection")
+            return admin_redirect(return_folder, err="store")
+        logger.info(
+            "admin set folder %s (%s) protected=%s",
+            folder.id,
+            folder.name,
+            folder.protected,
+        )
+        return admin_redirect(return_folder, ok="folder_protection")
 
     @app.post("/folders/{folder_id}/delete")
     async def delete_folder(

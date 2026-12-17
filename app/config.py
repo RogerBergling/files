@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 from app.passwords import hash_password, validate_password_hash
 
 APP_NAME = "Files"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.4.0"
 APP_TAGLINE = "Read-only downloads"
 
 DEFAULT_THEME = "dark"
@@ -136,6 +136,10 @@ class PublicSettings:
     theme: str = DEFAULT_THEME
     public_base_url: str = DEFAULT_PUBLIC_BASE_URL
     trusted_hosts: tuple[str, ...] = field(default_factory=tuple)
+    protected_password_hash: str = ""
+    protected_session_hours: int = 12
+    protected_max_attempts: int = 5
+    protected_window_seconds: int = 15 * 60
     app_name: str = APP_NAME
     app_version: str = APP_VERSION
 
@@ -169,6 +173,19 @@ class AdminSettings:
         return self.max_upload_bytes + REQUEST_OVERHEAD_BYTES
 
 
+def _protected_password_hash() -> str:
+    password_hash = _secret_env("PROTECTED_PASSWORD_HASH")
+    if password_hash:
+        validate_password_hash(password_hash)
+        return password_hash
+    password = _secret_env("PROTECTED_PASSWORD")
+    if not password:
+        return ""
+    if len(password) < 12:
+        raise ConfigError("PROTECTED_PASSWORD must be at least 12 characters")
+    return hash_password(password)
+
+
 def load_public_settings() -> PublicSettings:
     base_url = _base_url(_env("PUBLIC_BASE_URL", DEFAULT_PUBLIC_BASE_URL), "PUBLIC_BASE_URL")
     return PublicSettings(
@@ -176,6 +193,10 @@ def load_public_settings() -> PublicSettings:
         theme=_theme(),
         public_base_url=base_url,
         trusted_hosts=_trusted_hosts(_env("TRUSTED_HOSTS"), base_url),
+        protected_password_hash=_protected_password_hash(),
+        protected_session_hours=_env_int("PROTECTED_SESSION_HOURS", 12),
+        protected_max_attempts=_env_int("PROTECTED_MAX_ATTEMPTS", 5),
+        protected_window_seconds=_env_int("PROTECTED_WINDOW_SECONDS", 15 * 60),
     )
 
 

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Protected — {{ app_name }}{% endblock %}
+{% block content %}
+<section class="auth-wrap auth-wrap-narrow">
+  <div class="auth-panel panel">
+    <span class="auth-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-lock"></use></svg></span>
+    <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Protected section</p>
+    <h1>{{ current_folder.name if current_folder else "Protected files" }}</h1>
+    <p class="auth-lede">
+      Enter the shared password to view this section. File names, notes and
+      download links stay hidden until it is unlocked.
+    </p>
+
+    {% if not password_configured %}
+    <div class="error" role="alert">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <span>Protected access is not configured by the operator.</span>
+    </div>
+    {% endif %}
+    {% if error %}
+    <div class="error" role="alert">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-warning"></use></svg>
+      <span>{{ error }}</span>
+    </div>
+    {% endif %}
+
+    <form class="login-form" method="post" action="/unlock">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next_folder" value="{{ current_folder.id if current_folder else '' }}">
+      <div class="field">
+        <label for="protected-password">Section password</label>
+        <input id="protected-password" type="password" name="password" autocomplete="current-password" maxlength="1024" {% if password_configured %}required autofocus{% else %}disabled{% endif %}>
+      </div>
+      <button type="submit" {% if not password_configured %}disabled{% endif %}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"></use></svg>
+        Unlock section
+      </button>
+    </form>
+
+    <div class="auth-foot">
+      <span class="status-live"><span class="env-dot" aria-hidden="true"></span>{{ "Password required" if password_configured else "Not configured" }}</span>
+      <a class="small" href="/">Back to all files</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 — 2026-12-17
+
+- Add per-folder **Protected** toggle in the admin. Protection is inherited by
+  subfolders and all files inside.
+- Public site shows a locked folder card for protected folders and hides folder
+  contents, file names, notes and download links until unlocked.
+- Shared protected-section password configured in the public app's `.env` via
+  `PROTECTED_PASSWORD_HASH` (preferred) or `PROTECTED_PASSWORD`; scrypt hash,
+  per-IP unlock throttling, signed session cookie, CSRF and same-origin checks.
+- Protected-file downloads return 404 until the section is unlocked.
+- Add a Lock section button; changing the password invalidates existing unlock
+  sessions.
+- Add protected-folder tests and admin protection-toggle tests.
+- Dropdowns in admin preserve the active folder after protection changes.
+
 ## 0.3.0 — 2026-12-13
 
 - Admin library is now a folder browser with Root / folder / subfolder

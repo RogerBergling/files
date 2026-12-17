@@ -234,3 +234,59 @@ def test_v1_index_is_migrated_on_read(tmp_path):
     assert snapshot.folders == ()
     assert snapshot.files[0].folder_id is None
     assert snapshot.files[0].note == ""
+
+
+def test_folder_protection_inherits_and_survives_rename(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    parent = store.create_folder("Protected", None)
+    child = store.create_folder("Child", parent.id)
+    store.set_folder_protected(parent.id, True)
+    assert store.folder_is_protected(parent.id) is True
+    assert store.folder_is_protected(child.id) is True
+    assert store.protected_folder_ids() == frozenset({parent.id, child.id})
+
+    renamed = store.rename_folder(parent.id, "Locked")
+    assert renamed.protected is True
+    assert store.folder_is_protected(child.id) is True
+
+    # Moving a folder out of a protected ancestor removes inherited protection.
+    store.move_folder(child.id, None)
+    assert store.folder_is_protected(child.id) is False
+    store.move_folder(child.id, parent.id)
+    assert store.folder_is_protected(child.id) is True
+
+    store.set_folder_protected(child.id, True)
+    store.move_folder(child.id, None)
+    assert store.folder_is_protected(child.id) is True
+
+
+def test_folder_summaries_can_exclude_protected_files(tmp_path):
+    store = FileStore(tmp_path / "data")
+    store.ensure_layout()
+    public_folder = store.create_folder("Public", None)
+    locked = store.create_folder("Locked", public_folder.id)
+    store.set_folder_protected(locked.id, True)
+    body = b"x"
+    for name, folder_id in (("open.txt", public_folder.id), ("locked.txt", locked.id)):
+        record = FileRecord(
+            id=new_id(),
+            name=name,
+            size=len(body),
+            sha256=hashlib.sha256(body).hexdigest(),
+            created_at=utc_now(),
+            folder_id=folder_id,
+        )
+        (store.files_dir / record.id).write_bytes(body)
+        store.add_records([record])
+    summaries = store.folder_summaries(
+        None, public_only=True, exclude_protected=True
+    )
+    summary = next(item for item in summaries if item.folder.id == public_folder.id)
+    assert summary.protected is False
+    assert summary.file_count == 1
+    locked_summaries = store.folder_summaries(
+        public_folder.id, public_only=True, exclude_protected=True
+    )
+    assert locked_summaries[0].protected is True
+    assert locked_summaries[0].file_count == 0

@@ -41,6 +41,12 @@ openssl rand -hex 32
 Set it as `ADMIN_SESSION_SECRET`. The admin refuses to start if either is
 missing (or if `ADMIN_PASSWORD` is shorter than 12 characters).
 
+If you plan to mark folders **Protected**, run `python3 -m app.passwords` again
+for a separate shared section password and put the resulting scrypt hash in
+`PROTECTED_PASSWORD_HASH`. This value is passed only to the public container.
+Leave it empty to keep protected folders locked with "protected access is not
+configured". `PROTECTED_PASSWORD_FILE` works for Docker secrets too.
+
 For Docker secrets instead of `.env`:
 
 ```bash
@@ -69,6 +75,7 @@ ADMIN_BIND_IP=192.168.1.50
 ADMIN_PORT=8081
 ADMIN_TRUSTED_HOSTS=192.168.1.50,localhost,127.0.0.1
 # ADMIN_BASE_URL=http://192.168.1.50:8081
+# PROTECTED_PASSWORD_HASH=scrypt:32768:8:1:...:...
 ```
 
 `ADMIN_BIND_IP=127.0.0.1` (the default) means only this host can reach the
@@ -171,7 +178,12 @@ Expected: HAProxy on `:443`, Files public on `127.0.0.1:8000`, Files admin on
    selected**, and move a folder with its **Move** control.
 5. Open the public site, open `Remote support`, then `Windows`, and download it.
 6. Toggle the file off; confirm it disappears and its public link returns 404.
-7. Re-enable it, edit the note or move it, then delete it when finished.
+7. In the admin Folders panel, toggle **Protected** on a folder. On the public
+   site its card becomes "Protected · password required" and its files and
+   subfolders are hidden. Open it, enter the protected-section password, and
+   verify you can see and download its files; then use **Lock section** and
+   confirm it locks again.
+8. Re-enable, edit the note or move the file, then delete it when finished.
 
 ## 8. Backup
 
@@ -211,7 +223,7 @@ The volume name is derived from the Compose project directory. Confirm it with
 ## 9. Upgrades and rollback
 
 ```bash
-# set FILES_IMAGE=ghcr.io/rogerbergling/files:v0.3.0 (or a digest) in .env
+# set FILES_IMAGE=ghcr.io/rogerbergling/files:v0.4.0 (or a digest) in .env
 docker compose pull
 docker compose up -d
 docker compose ps

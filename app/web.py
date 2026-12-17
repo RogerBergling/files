@@ -155,12 +155,15 @@ class SameOriginMiddleware(BaseHTTPMiddleware):
             # per-session CSRF token is still mandatory, so null is not a
             # bypass; every non-null origin is compared exactly.
             if origin and origin.lower() != "null":
+                expected_origins: set[str] = set()
                 if self.configured_base_url:
-                    expected = normalize_origin(self.configured_base_url)
-                else:
-                    host = request.headers.get("host", "")
-                    expected = normalize_origin(f"{request.url.scheme}://{host}")
-                if normalize_origin(origin) != expected:
+                    expected_origins.add(normalize_origin(self.configured_base_url))
+                host = request.headers.get("host", "")
+                if host:
+                    expected_origins.add(
+                        normalize_origin(f"{request.url.scheme}://{host}")
+                    )
+                if normalize_origin(origin) not in expected_origins:
                     return PlainTextResponse("Cross-site request rejected.", status_code=403)
         return await call_next(request)
 

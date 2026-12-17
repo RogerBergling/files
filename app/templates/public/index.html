@@ -41,6 +41,16 @@
       {% if current_folder %}
       <span class="chip"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-folder"></use></svg>Organised folder</span>
       {% endif %}
+      {% if protected_unlocked %}
+      <span class="chip chip-locked"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"></use></svg>Protected sections unlocked</span>
+      <form class="inline-form" method="post" action="/lock">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="next_folder" value="{{ current_folder.id if current_folder else '' }}">
+        <button class="btn-ghost btn-small" type="submit">Lock protected sections</button>
+      </form>
+      {% elif current_protected %}
+      <span class="chip chip-locked"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-lock"></use></svg>Protected</span>
+      {% endif %}
     </div>
   </div>
 
@@ -84,10 +94,16 @@
   </div>
   <div class="folder-grid">
     {% for summary in folders %}
-    <a class="folder-card" href="/folder/{{ summary.folder.id }}" data-name="{{ summary.folder.name|lower }}">
-      <span class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+    {% set locked = summary.protected and not protected_unlocked %}
+    <a class="folder-card {{ 'is-locked' if locked else ('is-protected' if summary.protected else '') }}" href="/folder/{{ summary.folder.id }}" data-name="{{ summary.folder.name|lower }}">
+      <span class="folder-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><use href="{{ '#i-lock' if locked else '#i-folder' }}"></use></svg>
+      </span>
       <span class="folder-copy">
         <strong>{{ summary.folder.name }}</strong>
+        {% if locked %}
+        <span class="locked-label">Protected · password required</span>
+        {% else %}
         <span>
           {{ summary.file_count }} {{ "file" if summary.file_count == 1 else "files" }}
           <span class="meta-dot" aria-hidden="true">·</span>
@@ -97,6 +113,7 @@
           {{ summary.child_count }} {{ "subfolder" if summary.child_count == 1 else "subfolders" }}
           {% endif %}
         </span>
+        {% endif %}
       </span>
       <svg class="folder-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-external"></use></svg>
     </a>

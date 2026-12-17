@@ -117,7 +117,7 @@
     <div>
       <p class="eyebrow"><span class="eyebrow-dot" aria-hidden="true"></span>Structure</p>
       <h2 id="folders-admin-title">Folders</h2>
-      <p class="panel-sub">Create a tree such as “Remote support / Windows”. A folder can only be deleted when it is empty.</p>
+      <p class="panel-sub">Create a tree such as “Remote support / Windows”. Toggle <strong>Protected</strong> to require the public section password for that folder and its contents; subfolders inherit it. A folder can only be deleted when it is empty.</p>
     </div>
     <span class="pill">{{ stats.folders }} total</span>
   </div>
@@ -149,6 +149,19 @@
         <span class="folder-path">{{ item.label }}</span>
       </div>
       <span class="pill">{{ item.file_count }} {{ "file" if item.file_count == 1 else "files" }} · {{ item.enabled }} public</span>
+      {% if item.effective_protected and not item.folder.protected %}
+      <span class="badge off" title="Protected by a parent folder">Inherited</span>
+      {% endif %}
+      <form class="toggle-form" method="post" action="/folders/{{ item.folder.id }}/protection">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="return_folder" value="{{ active_folder_id }}">
+        <label class="switch" title="Require the public section password for this folder and its subfolders">
+          <input type="checkbox" name="protected" value="1" {% if item.folder.protected %}checked{% endif %}>
+          <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+          <span class="switch-label">Protected</span>
+        </label>
+        <button class="button btn-ghost btn-small apply-toggle" type="submit">Apply</button>
+      </form>
       <a class="button btn-ghost btn-small" href="/?folder={{ item.folder.id }}">Open</a>
       <details class="inline-editor">
         <summary>Rename</summary>
@@ -218,8 +231,8 @@
   {% if child_folders %}
   <div class="folder-grid admin-folder-grid">
     {% for summary in child_folders %}
-    <a class="folder-card" href="/?folder={{ summary.folder.id }}">
-      <span class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="#i-folder"></use></svg></span>
+    <a class="folder-card {{ 'is-protected' if summary.protected else '' }}" href="/?folder={{ summary.folder.id }}">
+      <span class="folder-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><use href="{{ '#i-lock' if summary.protected else '#i-folder' }}"></use></svg></span>
       <span class="folder-copy">
         <strong>{{ summary.folder.name }}</strong>
         <span>

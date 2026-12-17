@@ -1,13 +1,14 @@
 # Files
 
-**Project facts:** version **0.3.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 73 tests · two-service Docker deployment · multi-arch GHCR image.
+**Project facts:** version **0.4.0** · MIT licensed · FastAPI/Uvicorn · Python 3.12 · 80 tests · two-service Docker deployment · multi-arch GHCR image.
 
 A deliberately small file shelf: a public page where anyone can download what
 the operator has published, and a separate administration interface for
 building folders, uploading files, adding notes, disabling access and deleting
-files. The public side is read-only, both in the application and in the
-container mount. The admin side is bound to the local network and is never
-routed by the public HAProxy frontend.
+files. The public file store is read-only, both in the application and in the
+container mount; protected folders add a password gate without giving the
+public app any file-write path. The admin side is bound to the local network
+and is never routed by the public HAProxy frontend.
 
 <img src="docs/files.svg" alt="Files icon" width="96" height="96">
 
@@ -15,12 +16,14 @@ routed by the public HAProxy frontend.
 
 - **Public** `GET /` lists top-level **folders** and **enabled files** with
   names, sizes and public notes. `GET /folder/{id}` browses a nested folder;
-  `GET /f/{id}` streams a file as an attachment.
+  `GET /f/{id}` streams a file as an attachment. Folders marked **Protected**
+  show a locked card and require the shared section password before their
+  contents, file names, notes and download links are revealed.
 - **Admin** is a second ASGI application on a second port. It has a password
   login, CSRF-protected forms, a multi-file and whole-directory upload form, a
-  nested folder tree (create, rename, move, delete empty folders), per-file
-  notes, bulk file moves, a per-file public/disabled switch, delete, and an
-  operator download link.
+  nested folder tree (create, rename, move, delete empty folders), per-folder
+  Protected toggle, per-file notes, bulk file moves, a per-file public/disabled
+  switch, delete, and an operator download link.
 - **Folders** are display metadata. The admin library browses one active
   folder at a time: Root / folder / subfolder breadcrumbs, clickable subfolder
   cards, and only the active folder's files in the list. The upload form
@@ -33,13 +36,19 @@ routed by the public HAProxy frontend.
 - **Disabled** means hidden and undownloadable: the file disappears from the
   public page and `/f/{id}` returns 404 on the public app. The admin can still
   download it for verification, and can re-enable it.
-- **No accounts, no public upload, no public write route.** The public app has
-  only GET routes.
+- **Protected folders** inherit protection to subfolders and files. Locked
+  folders show only their name; file names, notes and links stay hidden.
+  Unlocking uses one shared password configured in the public app's `.env`
+  (scrypt hash, signed session cookie, throttled attempts). This is a password
+  gate, not encryption at rest.
+- **No public file writes.** The public app has no upload, delete or admin
+  routes. Its file routes are GET-only; the only public POST routes are
+  `/unlock` and `/lock` for the signed protected-section session cookie.
 - **No third-party requests, fonts, analytics or CDNs** on either interface.
 
 ## Screenshots
 
-These are captures of the actual v0.3.0 interfaces with illustrative sample
+These are captures of the actual v0.4.0 interfaces with illustrative sample
 files. The public app has no write path; the admin stays on the local network.
 
 ### User interface
@@ -56,6 +65,13 @@ files. The public app has no write path; the admin stays on the local network.
   <img src="docs/screenshots/folder.png" width="100%" alt="Public folder view with nested folders and notes" />
 </p>
 
+**Protected section** — locked folder card, then the password prompt; contents
+stay hidden until unlocked:
+
+<p align="center">
+  <img src="docs/screenshots/protected.png" width="68%" alt="Password prompt for a protected public folder" />
+</p>
+
 ### Admin interface
 
 **Sign-in** — separate port, password plus session/CSRF protection:
@@ -68,7 +84,7 @@ files. The public app has no write path; the admin stays on the local network.
 notes, bulk moves and public/disabled controls:
 
 <p align="center">
-  <img src="docs/screenshots/admin.png" width="100%" alt="Files admin console browsing the active Remote Support folder, with breadcrumbs, subfolder cards, folder upload, bulk move bar and file notes" />
+  <img src="docs/screenshots/admin.png" width="100%" alt="Files admin console browsing the active Remote Support folder, with breadcrumbs, subfolder cards, folder upload, Protected folder toggles, bulk move bar and file notes" />
 </p>
 
 ## Architecture
@@ -84,7 +100,7 @@ notes, bulk moves and public/disabled controls:
                        ▼
               ┌──────────────────┐        ┌──────────────────────┐
               │ files-public     │        │ files-admin          │
-              │ GET only         │        │ login + POST only   │
+              │ GET + unlock/lock│        │ login + POST only   │
               │ /data :ro        │        │ /data :rw            │
               └────────┬─────────┘        └──────────┬───────────┘
                        │                             │
@@ -104,8 +120,10 @@ notes, bulk moves and public/disabled controls:
 
 ## Security model in one paragraph
 
-The internet-facing app cannot mutate state: no upload, login, delete or
-visibility routes, and the data volume is mounted read-only. The admin app is a
+The internet-facing app cannot mutate files or metadata: no upload, delete,
+login or admin routes, and the data volume is mounted read-only. It can only set
+a signed session cookie for protected folders; unlock attempts are CSRF-checked,
+same-origin checked, scrypt-verified and rate-limited per IP. The admin app is a
 separate listener bound to a LAN address, requires a password, uses a signed
 `HttpOnly`/`SameSite=Strict` session cookie, checks a per-session CSRF token on
 every state-changing form, rejects cross-site requests, rate-limits failed
@@ -115,9 +133,11 @@ stored under random object ids, never client-controlled paths; downloads are
 always `application/octet-stream` with `Content-Disposition: attachment` and
 `nosniff`, so an uploaded HTML/SVG/JS file cannot execute in the public origin.
 
-This is **not** an encrypted file-sharing service. Enabled files are public by
-definition, and all files — including disabled ones — are stored unencrypted on
-the data volume. Do not put secrets here. See [SECURITY.md](SECURITY.md).
+This is **not** an encrypted file-sharing service. Enabled and protected files
+are stored unencrypted on the data volume; protected folders are a password
+gate, not encryption. Anyone with host/volume access, and the public container
+itself, can read the bytes. Do not put secrets here. See
+[SECURITY.md](SECURITY.md).
 
 ## Quick start (Docker)
 
@@ -130,7 +150,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Generate the two required secrets:
+Generate the required secrets (and optionally a protected-section password):
 
 ```bash
 # 1. Pick a unique admin password (12+ chars), then generate a hash.
@@ -140,6 +160,12 @@ python3 -m app.passwords
 # 2. Generate a session-signing secret.
 openssl rand -hex 32
 # Paste it into ADMIN_SESSION_SECRET.
+
+# 3. Optional: protected folders share one password.
+# Run the hash command again and paste the result into
+# PROTECTED_PASSWORD_HASH. Leave it empty to keep protected folders
+# locked with "protected access is not configured".
+python3 -m app.passwords
 ```
 
 Edit `.env`:
@@ -201,6 +227,11 @@ proxy.
 | `DATA_DIR` | `/data` | Read-only volume containing `index.json` and `files/`. |
 | `PUBLIC_BASE_URL` | `https://files.bergling.net` | Canonical origin. Used for trusted-host derivation and HSTS. No trailing slash. |
 | `TRUSTED_HOSTS` | derived | Comma-separated accepted `Host` values. Loopback is always added for health checks. Never `*`. |
+| `PROTECTED_PASSWORD_HASH` | *(empty)* | Preferred. scrypt hash for the shared protected-section password. |
+| `PROTECTED_PASSWORD` | *(empty)* | Fallback plaintext, 12+ characters, used only when no hash is set. |
+| `PROTECTED_SESSION_HOURS` | `12` | How long a visitor remains unlocked. |
+| `PROTECTED_MAX_ATTEMPTS` | `5` | Failed unlock attempts per IP inside the window. |
+| `PROTECTED_WINDOW_SECONDS` | `900` | Failed-unlock window. |
 
 ### Admin app
 
@@ -222,8 +253,9 @@ proxy.
 | `MAX_FILES_PER_UPLOAD` | `200` | Files per request, including directory imports. |
 
 Every secret also supports a `_FILE` variant (`ADMIN_PASSWORD_FILE`,
-`ADMIN_PASSWORD_HASH_FILE`, `ADMIN_SESSION_SECRET_FILE`) for Docker secrets or
-systemd credentials. The file variant is preferred in production because the
+`ADMIN_PASSWORD_HASH_FILE`, `ADMIN_SESSION_SECRET_FILE`,
+`PROTECTED_PASSWORD_FILE`, `PROTECTED_PASSWORD_HASH_FILE`) for Docker secrets
+or systemd credentials. The file variant is preferred in production because the
 value does not appear in `docker inspect`.
 
 ### Compose-only variables
@@ -262,10 +294,14 @@ docker network inspect $(docker network ls -q) \
 |---|---|---|---|---|
 | Enabled | Listed | Works | Listed as Public | Works |
 | Disabled | Hidden | 404 | Listed as Disabled | Works |
+| Enabled in a Protected folder | Locked card / hidden contents until unlocked | 404 until unlocked, then works | Listed normally | Works |
 
 Disabling is not secure erasure. The bytes remain on disk and in backups.
 Delete the file if it must be removed. A browser or intermediary that already
-downloaded a file may retain its own copy.
+downloaded a file may retain its own copy. Protected folders are a password
+gate, not encryption; unlocking lasts for `PROTECTED_SESSION_HOURS` or until
+the visitor uses **Lock protected sections**. Rotating the protected password invalidates
+existing unlock sessions.
 
 ## HAProxy
 
@@ -365,7 +401,7 @@ Release procedure:
 
 1. Bump `APP_VERSION` in `app/config.py` and `__version__` in `app/__init__.py`.
 2. Commit and push `main`.
-3. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`.
+3. Tag and push: `git tag v0.4.0 && git push origin v0.4.0`.
 4. Watch the workflow with `gh run watch` or the Actions tab.
 
 If the package exists and the push is denied, open the package settings on
@@ -382,7 +418,7 @@ echo "$CR_PAT" | docker login ghcr.io -u RogerBergling --password-stdin
 Pin a digest on production hosts rather than running `latest` blindly:
 
 ```bash
-docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.3.0
+docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v0.4.0
 # set FILES_IMAGE=ghcr.io/rogerbergling/files@sha256:... in .env
 ```
 
@@ -392,7 +428,9 @@ docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v
 |---|---|---|---|
 | Public | GET | `/` | Root folders and enabled files, optional `?q=` filter |
 | Public | GET | `/folder/{id}` | Nested folder contents |
-| Public | GET | `/f/{id}` | Attachment download |
+| Public | GET | `/f/{id}` | Attachment download (404 while its folder is locked) |
+| Public | POST | `/unlock` | Verify protected-section password and set session |
+| Public | POST | `/lock` | Clear the protected-section session |
 | Public | GET | `/healthz` | Container health |
 | Public | GET | `/robots.txt` | Crawler hint |
 | Admin | GET/POST | `/login` | Sign in |
@@ -402,6 +440,7 @@ docker inspect --format='{{index .RepoDigests 0}}' ghcr.io/rogerbergling/files:v
 | Admin | POST | `/folders` | Create a folder |
 | Admin | POST | `/folders/{id}/rename` | Rename a folder |
 | Admin | POST | `/folders/{id}/move` | Move a folder to a new parent |
+| Admin | POST | `/folders/{id}/protection` | Toggle Protected on a folder |
 | Admin | POST | `/folders/{id}/delete` | Delete an empty folder |
 | Admin | POST | `/files/{id}/edit` | Change a file's note and folder |
 | Admin | POST | `/files/bulk-move` | Move many selected files |
@@ -426,7 +465,7 @@ app/
   web.py            templates, security headers, origin checks, middleware
   templates/        Jinja2 templates (no inline scripts or styles)
   static/           CSS, small vanilla JS, favicon
-tests/              73 pytest tests
+tests/              80 pytest tests
 deploy/             HAProxy example
 examples/           local Compose and example-file guide
 docs/               icon assets, screenshots and security review
@@ -435,7 +474,12 @@ docs/               icon assets, screenshots and security review
 ## Known limits
 
 - Files are stored **unencrypted**. This is a public download shelf, not a
-  secret-sharing service.
+  secret-sharing service. Protected folders are a password gate; they do not
+  encrypt files or hide them from host/volume access or the public container.
+- Protected folders use one shared password and one signed-session unlock (no
+  per-user accounts). Unlock sessions are stateless; changing the password or
+  protected-session config invalidates them, and a stolen cookie stays valid
+  until expiry. Unlock attempts are throttled in memory only.
 - The admin is plain HTTP on the LAN by default. On an untrusted LAN, use an SSH
   tunnel or put a TLS proxy in front and set `ADMIN_HTTPS=1`.
 - No antivirus scanning. Uploads are trusted operator actions.
@@ -450,8 +494,9 @@ docs/               icon assets, screenshots and security review
 
 ## Security review
 
-The public-facing code path was reviewed on 2026-12-13. The report includes
-the request surface, controls, residual risks and verification commands:
+The public-facing code path was reviewed on 2026-12-13, with a protected-folder
+addendum on 2026-12-17. The report includes the request surface, controls,
+residual risks and verification commands:
 
 [`docs/security-review-2026-12-13.md`](docs/security-review-2026-12-13.md)
 

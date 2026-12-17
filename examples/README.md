@@ -22,6 +22,8 @@ chmod 600 .env
 # Edit .env and set ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH) and
 # ADMIN_SESSION_SECRET. Generate the session secret with:
 #   openssl rand -hex 32
+# Optional: set PROTECTED_PASSWORD_HASH (from python -m app.passwords)
+# to unlock folders marked Protected in the admin.
 
 docker compose --env-file .env -f examples/docker-compose.local.yml up --build
 ```
