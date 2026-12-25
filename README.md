@@ -372,7 +372,7 @@ docker compose stop files-admin files-public
 docker run --rm \
   -v files_files_data:/data:ro \
   -v "$PWD":/backup \
-  alpine:3.22 \
+  alpine:3.25 \
   tar -C /data -czf /backup/files-data-$(date +%F).tar.gz .
 docker compose start files-public files-admin
 ```
