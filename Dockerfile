@@ -1,6 +1,6 @@
 # Pinned by digest (multi-arch index) so a rebuild cannot silently pick up a
 # different base image. Dependabot proposes digest bumps.
-FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 LABEL org.opencontainers.image.title="Files" \
       org.opencontainers.image.description="A read-only public file shelf with a separate local-network admin" \
